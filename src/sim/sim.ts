@@ -3,12 +3,18 @@ import { CFG } from './config'
 import { type Level, critterPose, moverPose, zoneOn } from './levels'
 
 /** What one player is asking their bean to do. `dir` is the way the bean pushes (radians, 0 = right). */
-export interface BeanInput { dir: number; toot: boolean; mega: boolean }
+export interface BeanInput {
+  dir: number; toot: boolean; mega: boolean
+  /** River Run only: run round the tube towards `dir`. */
+  run?: boolean
+}
 export const idleInput = (): BeanInput => ({ dir: Math.PI / 2, toot: false, mega: false })
 
 export interface BeanSpec { slot: number; kind: number }
 export interface BeanView {
   slot: number; kind: number; gas: number; dir: number; toot: boolean; charge: number; burst: number
+  /** River Run only: where on the tube the bean stands, in radians, turning with the raft. */
+  at: number
 }
 export interface View {
   t: number; x: number; y: number; a: number
@@ -31,7 +37,7 @@ export const POT_SHAPE: [number, number][] = [[-0.72, -0.5], [0.72, -0.5], [0.9,
 
 export interface Bean extends BeanSpec {
   gas: number; rest: number; charge: number; burst: number; tooting: boolean
-  input: BeanInput; tootTime: number; megas: number
+  input: BeanInput; tootTime: number; megas: number; at: number
 }
 
 export class Sim {
@@ -94,7 +100,7 @@ export class Sim {
       if (i >= 0) return old.splice(i, 1)[0]
       return {
         ...s, gas: CFG.gasMax, rest: 1, charge: 0, burst: 0, tooting: false,
-        input: idleInput(), tootTime: 0, megas: 0,
+        input: idleInput(), tootTime: 0, megas: 0, at: NaN,
       }
     })
     for (let f = this.pot.getFixtureList(); f;) {
@@ -115,14 +121,6 @@ export class Sim {
     this.pot.setMassData({ mass: 1, center: new Vec2(0, 0), I: CFG.inertia })
   }
 
-  /** How this kind of level flies. `turn` rotates every push. */
-  protected feel(): { thrust: number; drain: number; refill: number; leverage: number; turn: number; seats: [number, number][] } {
-    return {
-      thrust: CFG.totalThrust[this.beans.length], drain: CFG.gasDrain, leverage: CFG.leverage, turn: 0,
-      refill: this.isResting() ? CFG.gasRefillResting : CFG.gasRefill, seats: SEATS[this.beans.length],
-    }
-  }
-
   /** Take over a climb from a snapshot when the previous host has gone. */
   restore(v: View): void {
     this.tick = Math.round(v.t / CFG.step)
@@ -139,7 +137,7 @@ export class Sim {
     })
     for (const b of this.beans) {
       const o = v.beans.find((q) => q.slot === b.slot && q.kind === b.kind)
-      if (o) { b.gas = o.gas; b.burst = o.burst }
+      if (o) { b.gas = o.gas; b.burst = o.burst; b.at = o.at }
     }
   }
 
@@ -179,8 +177,6 @@ export class Sim {
     if (this.done) return
     const dt = CFG.step
     const t = this.t
-    const n = this.beans.length
-    const pot = this.pot
 
     this.level.movers.forEach((m, i) => {
       const p = moverPose(m, t + dt)
@@ -190,13 +186,25 @@ export class Sim {
       body.setAngularVelocity((p.a - body.getAngle()) / dt)
     })
 
-    const feel = this.feel()
-    const force = (feel.thrust / n) * (this.boost > 0 ? CFG.pepperBoost : 1)
+    this.drive(dt)
+    this.forces(t)
+    this.world.step(dt, 8, 3)
+    this.tick++
+    this.boost = Math.max(0, this.boost - dt)
+    for (const [slot, until] of this.votes) if (until < t) this.votes.delete(slot)
+    this.checkTriggers()
+  }
+
+  /** What the beans do with this moment's input. */
+  protected drive(dt: number): void {
+    const { pot } = this, n = this.beans.length
+    const refill = this.isResting() ? CFG.gasRefillResting : CFG.gasRefill
+    const force = (CFG.totalThrust[n] / n) * (this.boost > 0 ? CFG.pepperBoost : 1)
     this.beans.forEach((b, i) => {
       const inp = b.input
-      const dx = Math.cos(inp.dir + feel.turn), dy = Math.sin(inp.dir + feel.turn)
-      const seat = feel.seats[i]
-      const arm = pot.getWorldVector(new Vec2(seat[0], seat[1])).mul(feel.leverage)
+      const dx = Math.cos(inp.dir), dy = Math.sin(inp.dir)
+      const seat = SEATS[n][i]
+      const arm = pot.getWorldVector(new Vec2(seat[0], seat[1])).mul(CFG.leverage)
 
       if (inp.mega && b.gas > 5) b.charge = Math.min(1, b.charge + dt / CFG.megaCharge)
       else if (b.charge > 0) {
@@ -214,24 +222,17 @@ export class Sim {
 
       b.tooting = inp.toot && b.gas > 0 && b.charge === 0
       if (b.tooting) {
-        b.gas = Math.max(0, b.gas - feel.drain * (this.fallsHere >= CFG.helpAfter ? CFG.helpDrain : 1) * dt)
+        b.gas = Math.max(0, b.gas - CFG.gasDrain * (this.fallsHere >= CFG.helpAfter ? CFG.helpDrain : 1) * dt)
         b.rest = 0
         b.tootTime += dt
         pot.applyForce(new Vec2(dx * force, dy * force), pot.getWorldCenter().clone().add(arm), true)
       } else {
         b.rest += dt
         if (b.rest > CFG.gasDelay) {
-          b.gas = Math.min(CFG.gasMax, b.gas + feel.refill * dt)
+          b.gas = Math.min(CFG.gasMax, b.gas + refill * dt)
         }
       }
     })
-
-    this.forces(t)
-    this.world.step(dt, 8, 3)
-    this.tick++
-    this.boost = Math.max(0, this.boost - dt)
-    for (const [slot, until] of this.votes) if (until < t) this.votes.delete(slot)
-    this.checkTriggers()
   }
 
   /** Everything besides the beans that pushes the pot around. */
@@ -301,7 +302,7 @@ export class Sim {
     return {
       t: this.t, x: p.x, y: p.y, a: this.pot.getAngle(),
       beans: this.beans.map((b) => ({
-        slot: b.slot, kind: b.kind, gas: b.gas, dir: b.input.dir, toot: b.tooting, charge: b.charge, burst: b.burst,
+        slot: b.slot, kind: b.kind, gas: b.gas, dir: b.input.dir, toot: b.tooting, charge: b.charge, burst: b.burst, at: b.at || 0,
       })),
       peppers: this.peppers, checkpoint: this.checkpoint, falls: this.falls, boost: this.boost,
       votes: this.votes.size, voters: this.voters, hits: this.hits, done: this.done,

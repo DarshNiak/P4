@@ -3,7 +3,7 @@ import type { BeanInput } from './sim/sim'
 const UP = Math.PI / 2
 const DEAD = 14
 
-interface Touch { id: number; x0: number; y0: number; x: number; y: number }
+interface Touch { id: number; x0: number; y0: number; x: number; y: number; toot?: boolean; fixed?: boolean }
 
 /**
  * Touch: hold anywhere to toot, drag to aim. One thumb drives every bean you own;
@@ -12,6 +12,9 @@ interface Touch { id: number; x0: number; y0: number; x: number; y: number }
 export class Input {
   enabled = false
   touches: Touch[] = []
+  /** River Run: one side of the screen toots, the other steers the bean round the ring `dial`. */
+  river: { dial: HTMLElement } | null = null
+  lefty = false
   private mega = false
   private keys = new Set<string>()
   private lastDir = [UP, UP]
@@ -19,7 +22,15 @@ export class Input {
   constructor(private el: HTMLElement, megaBtn: HTMLElement, onEmote: (e: number) => void) {
     el.addEventListener('pointerdown', (e) => {
       if (!this.enabled || (e.pointerType === 'mouse' && e.button !== 0)) return
-      this.touches.push({ id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY })
+      const t: Touch = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY }
+      if (this.river) {
+        const box = this.el.getBoundingClientRect(), d = this.river.dial.getBoundingClientRect()
+        const cx = d.left + d.width / 2, cy = d.top + d.height / 2
+        t.toot = e.clientX > box.left + box.width / 2 !== this.lefty
+        // On the ring itself, the spot you touch is the spot the bean runs to.
+        if (!t.toot && Math.hypot(e.clientX - cx, e.clientY - cy) < d.width * 0.75) { t.x0 = cx; t.y0 = cy; t.fixed = true }
+      }
+      this.touches.push(t)
     })
     window.addEventListener('pointermove', (e) => {
       const t = this.touches.find((q) => q.id === e.pointerId)
@@ -28,7 +39,7 @@ export class Input {
       t.y = e.clientY
       // Let the anchor trail the thumb so changing direction is always a short move.
       const d = Math.hypot(t.x - t.x0, t.y - t.y0)
-      if (d > 60) { t.x0 += (t.x - t.x0) * (1 - 60 / d); t.y0 += (t.y - t.y0) * (1 - 60 / d) }
+      if (d > 60 && !t.fixed) { t.x0 += (t.x - t.x0) * (1 - 60 / d); t.y0 += (t.y - t.y0) * (1 - 60 / d) }
     })
     const up = (e: PointerEvent) => { this.touches = this.touches.filter((q) => q.id !== e.pointerId) }
     window.addEventListener('pointerup', up)
@@ -52,9 +63,21 @@ export class Input {
     return Math.hypot(dx, dy) < DEAD ? UP : Math.atan2(dy, dx)
   }
 
+  /** Two controls: where to stand on the tube, and whether to toot. */
+  private paddle(): BeanInput {
+    const k = (...c: string[]) => c.some((q) => this.keys.has(q)) ? 1 : 0
+    const kx = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft'), ky = k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown')
+    const t = this.touches.filter((q) => !q.toot).pop()
+    const pulled = !!t && Math.hypot(t.x - t.x0, t.y - t.y0) >= DEAD
+    if (pulled) this.lastDir[0] = this.aim(t)
+    else if (kx || ky) this.lastDir[0] = Math.atan2(ky, kx)
+    return { dir: this.lastDir[0], run: pulled || !!(kx || ky), toot: !!k('Space', 'ShiftLeft', 'ShiftRight') || this.touches.some((q) => q.toot), mega: false }
+  }
+
   /** One entry per bean the player may own: left, then right. */
   read(solo: boolean): BeanInput[] {
     if (!this.enabled) return [0, 1].map(() => ({ dir: UP, toot: false, mega: false }))
+    if (this.river) return [this.paddle()]
     const mega = this.mega || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')
     const k = (...c: string[]) => c.some((q) => this.keys.has(q)) ? 1 : 0
     const kx = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft')

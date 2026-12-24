@@ -2,21 +2,24 @@ import { Chain, Circle, Vec2 } from 'planck'
 import { CFG } from './config'
 import { type Course, FLOAT_R, type Fix, START, edgeAt, heading, locate } from './course'
 import { getLevel } from './levels'
-import { type BeanSpec, Sim, type View } from './sim'
+import { type Bean, type BeanSpec, Sim, type View } from './sim'
 
-/** Tuning for the water. */
+/** Tuning for the water: a slippery raft that keeps gliding, unlike the pot in a climb. */
 export const FLOW = {
-  damping: 1.35, current: 2.2, thrust: [0, 10, 14, 15.5, 17], drain: 26, refill: 34, leverage: 0.28, spinDamping: 1.6, inertia: 1.6,
-  forkKnock: 7, whirlPull: 7, whirlSwirl: 6,
+  damping: 0.8, current: 2.4,
+  /** Push from one bean, by how many are aboard. */
+  thrust: [0, 9, 6.6, 5.2, 4.4],
+  drain: 24, refill: 40, refillDelay: 0.25,
+  /** Radians per second round the tube, and how close two beans can stand. */
+  run: 5, elbow: 0.62,
+  spinDamping: 1.8, inertia: 2.2, forkKnock: 6.5, whirlPull: 5.5, whirlSwirl: 4.5,
 }
-/** Beans sit evenly round the doughnut. */
-const ring = (n: number, turn: number): [number, number][] => Array.from({ length: n }, (_, i) => {
-  const a = turn + (i / n) * Math.PI * 2
-  return [Math.cos(a) * 1.3, Math.sin(a) * 1.3]
-})
-export const FLOAT_SEATS: Record<number, [number, number][]> = { 1: ring(1, -Math.PI / 2), 2: ring(2, Math.PI), 3: ring(3, Math.PI * 1.17), 4: ring(4, Math.PI * 0.75) }
+export const RIM = 1.3
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
+/** Everyone starts at the back of the raft, shoulder to shoulder, ready to push off. */
+const behind = (i: number, n: number) => -Math.PI / 2 + (i - (n - 1) / 2) * 0.75
 
-/** The same beans, gas and rules as a climb, but floating down a river. */
+/** Beans run round the edge of a floating tube; each toot shoves the raft away from that bean's back. */
 export class RiverSim extends Sim {
   private fix: Fix = { s: START, d: 0, h: Math.PI / 2, w: 5 }
   private over = false
@@ -46,14 +49,57 @@ export class RiverSim extends Sim {
     this.pot.setMassData({ mass: 1, center: new Vec2(0, 0), I: FLOW.inertia })
     this.pot.setLinearDamping(FLOW.damping)
     this.pot.setAngularDamping(FLOW.spinDamping)
+    this.line(false)
   }
 
-  protected feel(): ReturnType<Sim['feel']> {
-    const n = this.beans.length
-    return {
-      thrust: this.over ? 0 : FLOW.thrust[n], drain: FLOW.drain, refill: FLOW.refill, leverage: FLOW.leverage,
-      turn: heading(this.course, this.fix.s) - Math.PI / 2, seats: FLOAT_SEATS[n],
+  protected drive(dt: number): void {
+    const { pot, beans } = this, n = beans.length
+    const spin = pot.getAngle(), up = heading(this.course, this.fix.s) - Math.PI / 2
+    // If a friend already stands there, settle for the free spot beside them.
+    const free = (b: Bean, goal: number) => {
+      for (const o of beans) {
+        const d = wrap(goal - o.at)
+        if (o === b || Math.abs(d) >= FLOW.elbow) continue
+        goal = o.at + (Math.sign(Math.abs(d) < 0.25 ? wrap(b.at - o.at) : d) || 1) * FLOW.elbow
+      }
+      return goal
     }
+    for (const b of beans) {
+      if (b.input.run) {
+        const left = wrap(free(b, b.input.dir + up - spin) - b.at)
+        b.at = wrap(b.at + Math.max(-FLOW.run * dt, Math.min(FLOW.run * dt, left)))
+      }
+      b.tooting = b.input.toot && b.gas > 0 && !this.over
+      if (b.tooting) {
+        b.gas = Math.max(0, b.gas - FLOW.drain * (this.fallsHere >= CFG.helpAfter ? CFG.helpDrain : 1) * dt)
+        b.rest = 0
+        b.tootTime += dt
+        const f = -FLOW.thrust[n] * (this.boost > 0 ? CFG.pepperBoost : 1), a = b.at + spin
+        pot.applyForceToCenter(new Vec2(Math.cos(a) * f, Math.sin(a) * f), true)
+      } else {
+        b.rest += dt
+        if (b.rest > FLOW.refillDelay) b.gas = Math.min(CFG.gasMax, b.gas + FLOW.refill * dt)
+      }
+    }
+    // Anyone left overlapping shuffles apart; runners are only passing through.
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+      const gap = wrap(beans[j].at - beans[i].at)
+      if (Math.abs(gap) > FLOW.elbow - 0.03 || beans[i].input.run || beans[j].input.run) continue
+      const k = (gap < 0 ? -1 : 1) * 2.5 * dt
+      beans[i].at = wrap(beans[i].at - k)
+      beans[j].at = wrap(beans[j].at + k)
+    }
+  }
+
+  /** One bean is enough to steer a raft, so nobody needs a stand-in here. */
+  goSolo(slot: number, kind: number): void {
+    this.solo = true
+    this.setBeans([{ slot, kind }])
+  }
+
+  private line(fresh: boolean): void {
+    const up = heading(this.course, this.fix?.s ?? START) - Math.PI / 2 - this.pot.getAngle()
+    this.beans.forEach((b, i) => { if (fresh || Number.isNaN(b.at)) b.at = wrap(behind(i, this.beans.length) + up) })
   }
 
   protected forces(t: number): void {
@@ -78,7 +124,7 @@ export class RiverSim extends Sim {
     if (edge?.kind === 'fork' && out > -FLOAT_R - 0.45 && t >= this.hotUntil) {
       const v = pot.getLinearVelocity()
       pot.setLinearVelocity(new Vec2(v.x * 0.3 - right.x * side * FLOW.forkKnock, v.y * 0.3 - right.y * side * FLOW.forkKnock))
-      pot.setAngularVelocity(side * 5)
+      pot.setAngularVelocity(side * 2.5)
       for (const b of this.beans) b.gas = Math.max(0, b.gas - CFG.hotGasLoss)
       this.hotUntil = t + CFG.hotCooldown
       this.hits++
@@ -89,7 +135,7 @@ export class RiverSim extends Sim {
       const k = 1 - d / (w.r + 1.2)
       const pull = FLOW.whirlPull * Math.min(1, d) * (0.4 + k * 0.6), swirl = FLOW.whirlSwirl * Math.min(1, d) * k * w.spin
       pot.applyForceToCenter(new Vec2((dx * pull - dy * swirl) / d, (dy * pull + dx * swirl) / d), true)
-      pot.applyTorque(-w.spin * 6 * k, true)
+      pot.applyTorque(-w.spin * 5 * k, true)
     }
   }
 
@@ -107,6 +153,7 @@ export class RiverSim extends Sim {
     const p = this.pot.getPosition()
     this.over = false
     this.fix = locate(this.course, p.x, p.y)
+    this.line(true)
   }
 
   restore(v: View): void {

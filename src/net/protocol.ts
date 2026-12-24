@@ -1,7 +1,7 @@
 import type { JsonValue } from '@trystero-p2p/core/types'
 import type { BeanInput, Stats, View } from '../sim/sim'
 
-export const VERSION = 4
+export const VERSION = 5
 export const HAT_COUNT = 9
 export const MAX_PLAYERS = 4
 
@@ -29,7 +29,7 @@ export type HostMsg =
 
 export type ClientMsg =
   | { k: 'hello'; v: number; pid: string; name: string; kind: number; hat: number }
-  | { k: 'input'; n: number; dir: number; toot: boolean; mega: boolean }
+  | { k: 'input'; n: number; dir: number; toot: boolean; mega: boolean; run: boolean }
   | { k: 'ready'; on: boolean }
   | { k: 'look'; kind: number; hat: number }
   | { k: 'team'; team: number }
@@ -57,7 +57,7 @@ export function parseClient(raw: unknown): ClientMsg | null {
         ? { k: 'hello', v: m.v, pid: m.pid, name: cleanName(m.name), kind: int(m.kind, 0, 3) ? m.kind : 0, hat: int(m.hat, 0, HAT_COUNT - 1) ? m.hat : 0 } : null
     case 'input':
       return int(m.n, 0, 1e9) && num(m.dir, -7, 7) && typeof m.toot === 'boolean' && typeof m.mega === 'boolean'
-        ? { k: 'input', n: m.n, dir: m.dir, toot: m.toot, mega: m.mega } : null
+        ? { k: 'input', n: m.n, dir: m.dir, toot: m.toot, mega: m.mega, run: m.run === true } : null
     case 'ready': return typeof m.on === 'boolean' ? { k: 'ready', on: m.on } : null
     case 'look': return int(m.kind, 0, 3) && int(m.hat, 0, HAT_COUNT - 1) ? { k: 'look', kind: m.kind, hat: m.hat } : null
     case 'emote': return int(m.e, 0, 3) ? { k: 'emote', e: m.e } : null
@@ -73,16 +73,16 @@ const r = (v: number, p = 1000) => Math.round(v * p) / p
 /** Snapshots are flat number arrays: small on the wire and cheap to check. */
 export function packView(v: View): number[] {
   const out = [r(v.t), r(v.x), r(v.y), r(v.a), v.peppers, v.checkpoint, v.falls, r(v.boost, 10), v.votes, v.voters, v.hits, v.done ? 1 : 0]
-  for (const b of v.beans) out.push(b.slot, b.kind, Math.round(b.gas), r(b.dir, 100), b.toot ? 1 : 0, r(b.charge, 100), b.burst)
+  for (const b of v.beans) out.push(b.slot, b.kind, Math.round(b.gas), r(b.dir, 100), b.toot ? 1 : 0, r(b.charge, 100), b.burst, r(b.at, 100))
   return out
 }
 
 export function unpackView(a: unknown): View | null {
-  if (!Array.isArray(a) || a.length < 12 || a.length > 12 + 28 || (a.length - 12) % 7 || !a.every((n) => Number.isFinite(n))) return null
+  if (!Array.isArray(a) || a.length < 12 || a.length > 12 + 32 || (a.length - 12) % 8 || !a.every((n) => Number.isFinite(n))) return null
   const beans = []
-  for (let i = 12; i < a.length; i += 7) {
+  for (let i = 12; i < a.length; i += 8) {
     beans.push({
-      slot: a[i], kind: a[i + 1] & 3, gas: a[i + 2], dir: a[i + 3], toot: a[i + 4] === 1, charge: a[i + 5], burst: a[i + 6],
+      slot: a[i], kind: a[i + 1] & 3, gas: a[i + 2], dir: a[i + 3], toot: a[i + 4] === 1, charge: a[i + 5], burst: a[i + 6], at: a[i + 7],
     })
   }
   return {
@@ -97,7 +97,13 @@ export function lerpView(a: View, b: View, k: number): View {
   // A jump this large is a respawn, not motion.
   if (Math.hypot(a.x - b.x, a.y - b.y) > 4) return b
   const rival = b.rival && (a.rival ? lerpView(a.rival, b.rival, k) : b.rival)
-  return { ...b, rival, t: mix(a.t, b.t, k), x: mix(a.x, b.x, k), y: mix(a.y, b.y, k), a: mix(a.a, b.a, k) }
+  // Beans on a raft run round it, so ease them along the shorter way.
+  const beans = b.beans.map((q, i) => {
+    const p = a.beans[i]
+    if (!p || p.slot !== q.slot || p.at === q.at) return q
+    return { ...q, at: p.at + Math.atan2(Math.sin(q.at - p.at), Math.cos(q.at - p.at)) * Math.min(1, k) }
+  })
+  return { ...b, beans, rival, t: mix(a.t, b.t, k), x: mix(a.x, b.x, k), y: mix(a.y, b.y, k), a: mix(a.a, b.a, k) }
 }
 
 /**

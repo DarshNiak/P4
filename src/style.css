@@ -38,6 +38,17 @@ button:focus-visible, input:focus-visible { outline: 3px solid #1c6fb8; outline-
 @keyframes press { 0%, 100% { transform: scale(1.25); opacity: 0; } 25%, 80% { transform: scale(1); opacity: 1; } }
 @keyframes dragLeft { 0% { transform: scale(1.25); opacity: 0; } 25% { transform: none; opacity: 1; } 65%, 85% { transform: translate(-60px, -46px); opacity: 1; } 100% { transform: translate(-60px, -46px) scale(1.25); opacity: 0; } }
 @keyframes dragRight { 0% { transform: scale(1.25); opacity: 0; } 25% { transform: none; opacity: 1; } 65%, 85% { transform: translate(60px, -46px); opacity: 1; } 100% { transform: translate(60px, -46px) scale(1.25); opacity: 0; } }
+/* River Run: a ring to run round and one big button. Both only show the state; touches are read by screen half. */
+.riding .bottom { align-items: center; }
+#dial { position: relative; order: -1; width: 124px; height: 124px; border-radius: 50%; border: 25px solid rgba(255, 143, 180, .82); box-shadow: 0 0 0 3px var(--cream), inset 0 0 0 3px var(--cream); background: rgba(44, 31, 43, .5); }
+#dial i { position: absolute; left: 50%; top: 50%; width: 36px; height: 36px; margin: -18px; border-radius: 50%; border: 3px solid var(--cream); background: var(--red); transform: rotate(var(--at)) translateX(49px); }
+/* The arrow shows which way a toot will send you. */
+#dial b { position: absolute; left: 50%; top: 50%; width: 0; height: 0; margin: -11px; border: 11px solid transparent; border-left: 18px solid var(--cream); transform: rotate(calc(var(--at) + 180deg)) translateX(6px); }
+#tootBtn { width: 124px; height: 124px; border-radius: 50%; display: grid; place-items: center; background: var(--red); border: 4px solid var(--cream); font-size: 25px; font-weight: 900; }
+#tootBtn.on { transform: scale(.92); background: #a83522; }
+.riding #emoteBtn, .riding #voteBtn { position: absolute; left: 50%; margin-left: -26px; }
+.riding #emoteBtn { bottom: 64px; } .riding #voteBtn { bottom: 0; }
+.riding #emotes { bottom: 140px; }
 .left .bottom { flex-direction: row-reverse; }
 #emotes { position: absolute; bottom: 84px; left: 0; right: 0; display: flex; gap: 6px; }
 #hud #emotes button { flex: 1; min-width: 0; font-size: 14px; }

@@ -10,7 +10,7 @@ import { HATS, earned } from './hats'
 import { BEANS, EMOTES, type GameRenderer, type Quality, Renderer, drawBean, drawHat } from './render'
 import { CFG } from './sim/config'
 import { Practice, STEPS } from './practice'
-import { RIVERS, along } from './sim/course'
+import { RIVERS, along, heading } from './sim/course'
 import { LEVELS, PRACTICE, RIVER_BASE, getLevel, isDaily, today } from './sim/levels'
 import type { View } from './sim/sim'
 
@@ -69,6 +69,7 @@ const applySettings = () => {
   renderer.reduced = save.reduced
   if (quality !== save.quality) renderer.setQuality(quality = save.quality)
   stage.classList.toggle('left', save.left)
+  input.lefty = save.left
 }
 applySettings()
 addEventListener('pointerdown', () => audio.unlock())
@@ -234,10 +235,10 @@ function howTo(): void {
       p('Mega:', 'hold the button for a second, then let go for one big blast.'),
       p('Solo', 'gives you two beans. One thumb moves both; two thumbs drive one each.'),
       p('Peppers', 'fill everyone’s gas and add power. Ladles save your place.'),
-      p('River Run:', 'the pot rides down a soup river. Up the screen is downstream. Mind the forks, and the edges with no crust!'),
+      p('River Run', 'has its own controls. Slide round the ring to run round the tube, and hold TOOT to shoot away from your back. Stand left to go right. Mind the forks, and the edges with no crust!'),
       p('Pot Race:', 'in a room, split into two teams and race to the top. The see-through pot is the other team. Best of three wins.'),
       p('↺', 'returns the pot to the last ladle. With friends, most of you must press it.')),
-    el('div', { class: 'card fine' }, el('p', {}, 'Keyboard: arrows or WASD to fly, Shift for mega, 1–4 to call out.')),
+    el('div', { class: 'card fine' }, el('p', {}, 'Keyboard: arrows or WASD to fly, Shift for mega, 1–4 to call out. On the river, arrows run round the tube and Space toots.')),
     btn('Practice flight', () => startSolo(PRACTICE), 'alt'),
     btn('Got it', () => home()),
   )
@@ -448,6 +449,12 @@ const events: GameEvents = {
     practice = level === PRACTICE ? new Practice() : null
     fingerEl.hidden = true
     $('megaBtn').classList.remove('nudge')
+    const riding = !!getLevel(level)!.river
+    input.river = riding ? { dial: $('dial') } : null
+    $('dial').hidden = $('tootBtn').hidden = !riding
+    $('megaBtn').hidden = riding
+    stage.classList.toggle('riding', riding)
+    lesson = riding && !RIVERS.some((l) => save.best[l.id]) ? { step: 0, from: NaN, since: 0 } : null
     results = null
     last = null
     menuOpen = false
@@ -579,6 +586,19 @@ function drawHud(g: Game, v: View): void {
     countEl.textContent = n
     if (n) audio.count(n === 'Toot!')
   }
+  const own = v.beans.find((b) => b.slot === g.mySlot)
+  if (l.river && own) {
+    // Turn the raft's own angle into the way it looks on screen.
+    const seen = v.a + own.at - heading(l.river, at) + Math.PI / 2
+    $('dial').style.setProperty('--at', `${-seen}rad`)
+    $('tootBtn').classList.toggle('on', own.toot)
+    ;($('dial').lastElementChild as HTMLElement).style.background = BEANS[own.kind].body
+    if (lesson) {
+      if (Number.isNaN(lesson.from)) lesson.from = own.at
+      const next = lesson.step === 0 ? own.toot && v.t > 1 : lesson.step === 1 ? Math.cos(own.at - lesson.from) < 0.6 : v.t - lesson.since > 5
+      if (next && lesson.step < 3) { lesson.step++; lesson.since = v.t }
+    }
+  }
   let msg = ''
   if (performance.now() < flash.until) msg = flash.text
   else if (practice) {
@@ -592,12 +612,19 @@ function drawHud(g: Game, v: View): void {
   } else if (g.paused && !menuOpen) msg = g.isHost ? '' : 'Paused: the host stepped away'
   else if (!v.beans.some((b) => b.slot === g.mySlot)) msg = 'Watching. You join on the next one.'
   else if (v.votes) msg = `Back to the ladle? ${v.votes} of ${Math.floor(v.voters / 2) + 1} votes`
+  else if (lesson && lesson.step < 3) msg = [
+    'Hold TOOT. You shoot away from your back!',
+    'Now slide round the ring to run round the tube.',
+    'Stand on the left to go right, on the right to go left.',
+  ][lesson.step]
   else if (v.t < 7) msg = l.hint
   else if (performance.now() < helpUntil) msg = 'Tricky bit! Your gas lasts longer until the next ladle.'
   setText(note, msg)
 }
 
 /** Sounds and shakes come from comparing frames, so host and guests share one path. */
+/** A first ride explains the two controls, one at a time. */
+let lesson: { step: number; from: number; since: number } | null = null
 let fallsAt = 0
 let helpUntil = 0
 function react(prev: View, v: View): void {
@@ -642,7 +669,7 @@ function frame(now: number): void {
     audio.toots(null)
     renderer.draw(LEVELS[0], {
       t: demo, x: 5 + Math.sin(demo * 0.6) * 0.9, y: 26 + Math.sin(demo * 1.1) * 0.4, a: Math.sin(demo * 0.6) * 0.2,
-      beans: [0, 1, 2, 3].map((i) => ({ slot: i, kind: i, gas: 100, dir: Math.PI / 2, toot: !save.reduced && Math.sin(demo * 2 + i * 1.7) > 0.2, charge: 0, burst: 0 })),
+      beans: [0, 1, 2, 3].map((i) => ({ slot: i, kind: i, gas: 100, dir: Math.PI / 2, toot: !save.reduced && Math.sin(demo * 2 + i * 1.7) > 0.2, charge: 0, burst: 0, at: 0 })),
       peppers: 0, checkpoint: -1, falls: 0, boost: 0, votes: 0, voters: 0, hits: 0, done: false,
     }, dt, -1, new Map(), true)
   }

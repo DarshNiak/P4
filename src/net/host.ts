@@ -132,7 +132,7 @@ export class Host implements Game {
     if (!s || --s.budget < 0) return
     switch (m.k) {
       case 'input':
-        if (m.n > s.lastN) { s.lastN = m.n; this.setInput(s.slot, { dir: m.dir, toot: m.toot, mega: m.mega }) }
+        if (m.n > s.lastN) { s.lastN = m.n; this.setInput(s.slot, { dir: m.dir, toot: m.toot, mega: m.mega, run: m.run }) }
         break
       case 'ready': s.ready = m.on; this.sync(); break
       case 'look':
@@ -191,9 +191,9 @@ export class Host implements Game {
     }
     this.begin(crews.map((team) => {
       const beans = this.seats.filter((s) => s.online && (team < 0 || s.team === team)).map((s) => ({ slot: s.slot, kind: s.kind }))
-      // One player always flies two beans, even in an online room.
+      // One player always flies two beans in a climb, even in an online room. A raft needs only one.
       const alone = beans.length === 1
-      if (alone) beans.push({ slot: beans[0].slot, kind: (beans[0].kind + 1) % 4 })
+      if (alone && !isRiver(this.level)) beans.push({ slot: beans[0].slot, kind: (beans[0].kind + 1) % 4 })
       return { team, sim: makeSim(this.level, beans, alone) }
     }), this.mode === 'race' ? COUNTDOWN : 0)
   }

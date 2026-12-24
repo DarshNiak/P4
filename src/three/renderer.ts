@@ -6,7 +6,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { BEANS, EMOTES, type GameRenderer, type Person, type Quality } from '../render'
 import { type Level, zoneOn } from '../sim/levels'
 import { type Fix, drop, heading, locate } from '../sim/course'
-import { FLOAT_SEATS } from '../sim/river'
+import { RIM } from '../sim/river'
 import { SEATS, type View } from '../sim/sim'
 import { Bean, makeHat } from './beans'
 import { Bubbles, Motes, Pool, Rings } from './fx'
@@ -72,6 +72,8 @@ export class Renderer3D implements GameRenderer {
   private yaw = 0
   private wake = new Rings(18)
   private wakeAt = 0
+  private runs: number[] = []
+  private pointer = arrow()
   /** Bubbles live on the game's flat plane, so on a river that plane is laid down. */
   private bubbleBox = new THREE.Group()
   private pot = new Pot()
@@ -120,7 +122,8 @@ export class Renderer3D implements GameRenderer {
     this.sun.shadow.radius = 5
     Object.assign(this.sun.shadow.camera, { left: -9, right: 9, top: 15, bottom: -15, near: 1, far: 50 })
     this.rig.add(this.pot.root)
-    this.scene.add(this.sun, this.sun.target, this.sky, this.rig, this.puffs.mesh, this.crumbs.mesh, this.paper.mesh, this.rings.root, this.motes.points, this.bubbleBox, this.wake.root)
+    this.scene.add(this.sun, this.sun.target, this.sky, this.rig, this.puffs.mesh, this.crumbs.mesh, this.paper.mesh, this.rings.root, this.motes.points, this.bubbleBox, this.wake.root, this.pointer)
+    this.pointer.visible = false
     this.bubbleBox.add(this.bubbles.mesh)
     this.float.visible = false
     this.rig.add(this.float)
@@ -219,6 +222,7 @@ export class Renderer3D implements GameRenderer {
     this.rig.rotation.set(0, 0, 0)
     this.motes.points.visible = !on
     this.wake.root.visible = on
+    this.pointer.visible = false
     this.bubbleBox.rotation.x = on ? -Math.PI / 2 : 0
     this.bubbleBox.position.y = on ? 0.7 : 0
     this.cam.fov = on ? 58 : FOV
@@ -293,7 +297,7 @@ export class Renderer3D implements GameRenderer {
 
   burst(v: View, i: number, dir: number, count: number): void {
     if (this.afloat) {
-      for (let k = 0; k < count; k++) this.riverPuff(v, i, dir, 1.8)
+      for (let k = 0; k < count; k++) this.riverPuff(v, i, 1.8)
       const [x, z] = this.riverSeat(v, i)
       this.rings.add(x, 0.5, z, 3, BEANS[v.beans[i].kind].puff, true)
       this.beans[i]?.poke(6)
@@ -418,12 +422,13 @@ export class Renderer3D implements GameRenderer {
 
   // ---------- River Run ----------
   private riverSeat(v: View, i: number): [number, number] {
-    const [sx, sy] = FLOAT_SEATS[v.beans.length][i], c = Math.cos(v.a), s = Math.sin(v.a)
-    return [v.x + sx * c - sy * s, -(v.y + sx * s + sy * c)]
+    const a = v.a + v.beans[i].at
+    return [v.x + Math.cos(a) * RIM, -(v.y + Math.sin(a) * RIM)]
   }
 
-  private riverPuff(v: View, i: number, dir: number, power: number): void {
-    const [x, z] = this.riverSeat(v, i), a = dir + this.yaw - Math.PI / 2 + Math.PI + (Math.random() - 0.5) * 0.6
+  /** Toots leave outwards, from the bean's back. */
+  private riverPuff(v: View, i: number, power: number): void {
+    const [x, z] = this.riverSeat(v, i), a = v.a + v.beans[i].at + (Math.random() - 0.5) * 0.6
     const sp = (3.5 + Math.random() * 3.5) * power, c = Math.cos(a), s = -Math.sin(a)
     this.puffs.add({ x: x + c * 0.5, y: 0.85 + Math.random() * 0.2, z: z + s * 0.5, vx: c * sp + this.vx * 0.4, vy: 0.6 + Math.random(), vz: s * sp - this.vy * 0.4,
       r: (0.13 + Math.random() * 0.12) * (0.7 + power * 0.4), life: 0.75 + Math.random() * 0.5 }, BEANS[v.beans[i].kind].puff)
@@ -461,12 +466,17 @@ export class Renderer3D implements GameRenderer {
       this.scene.add(...this.gauges)
     }
     v.beans.forEach((b, i) => {
-      const [sx, sy] = FLOAT_SEATS[v.beans.length][i], bean = this.beans[i]
-      bean.root.position.set(sx, 1, -sy)
-      // They sit like rowers, facing back, so everyone can see the faces they pull.
-      bean.root.rotation.y = this.yaw - Math.PI / 2 - v.a
+      const bean = this.beans[i], was = p?.beans[i]?.at ?? b.at
+      const pace = live ? Math.atan2(Math.sin(b.at - was), Math.cos(b.at - was)) / dt : 0
+      const run = this.runs[i] = (this.runs[i] ?? 0) + ((Math.abs(pace) > 0.6 ? Math.sign(pace) : 0) - (this.runs[i] ?? 0)) * Math.min(1, dt * 12)
+      // Little hops while running; a bigger one over anybody in the way.
+      const over = v.beans.reduce((h, o, j) => j === i ? h : Math.max(h, 1 - Math.abs(Math.atan2(Math.sin(o.at - b.at), Math.cos(o.at - b.at))) / 0.6), 0)
+      const hop = Math.abs(run) * (Math.abs(Math.sin(this.clock * 13 + i)) * 0.22 + over * 0.8)
+      bean.root.position.set(Math.cos(b.at) * RIM, 1 + hop, -Math.sin(b.at) * RIM)
+      // Faces the middle, back to the water, and turns to look where it is running.
+      bean.root.rotation.y = Math.atan2(-Math.cos(b.at), Math.sin(b.at)) + run * 1.1
       bean.update(dt, {
-        gas: b.gas, toot: b.toot, charge: b.charge, dir: b.dir, tilt: 0, vx: slide, vy: sink > 0.1 ? -9 : speed * 0.35,
+        gas: b.gas, toot: b.toot, charge: b.charge, dir: Math.PI / 2, tilt: 0, vx: slide, vy: sink > 0.1 ? -9 : speed * 0.35,
         asleep: false, clock: this.clock + i * 0.37, hat: people.get(b.slot)?.hat ?? 0,
       })
       const g = this.gauges[i], u = g.material.uniforms, [x, z] = this.riverSeat(v, i)
@@ -475,8 +485,17 @@ export class Renderer3D implements GameRenderer {
       g.quaternion.copy(this.cam.quaternion)
       u.gas.value += (b.gas / 100 - u.gas.value) * Math.min(1, dt * 16)
       u.show.value += ((b.slot === mySlot ? 1 : b.gas > 99 ? 0 : 0.75) - u.show.value) * Math.min(1, dt * 8)
-      if (b.toot && Math.random() < dt * 48) this.riverPuff(v, i, b.dir, 1)
+      if (b.toot && Math.random() < dt * 48) this.riverPuff(v, i, 1)
     })
+    const mine = v.beans.find((b) => b.slot === mySlot)
+    this.pointer.visible = !!mine && sink === 0 && !v.done
+    if (mine) {
+      // On the soup ahead: where a toot would send the raft right now.
+      const a = v.a + mine.at + Math.PI, far = 2.7 + (mine.toot ? 0.35 : 0) + (calm ? 0 : Math.sin(this.clock * 5) * 0.08)
+      this.pointer.position.set(v.x + Math.cos(a) * far, 0.14, -(v.y + Math.sin(a) * far))
+      this.pointer.rotation.y = a
+      this.pointer.scale.setScalar(mine.toot ? 1.25 : 1)
+    }
     this.pot.tint(TEAM_POTS[0])
     this.haunting(null, dt, people)
 
@@ -632,6 +651,14 @@ export class Renderer3D implements GameRenderer {
     l.sprite.material.dispose()
     this.labels.delete(slot)
   }
+}
+
+function arrow(): THREE.Mesh {
+  const s = new THREE.Shape()
+  s.moveTo(-0.3, 0.62); s.lineTo(0.55, 0); s.lineTo(-0.3, -0.62); s.lineTo(-0.02, 0); s.closePath()
+  const m = new THREE.Mesh(new THREE.ShapeGeometry(s).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#fffbe8', transparent: true, opacity: 0.92, depthWrite: false, toneMapped: false }))
+  m.renderOrder = 2
+  return m
 }
 
 const tmpV = new THREE.Vector3(), tmpQ = new THREE.Quaternion()

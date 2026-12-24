@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { FLOAT_R, GAP, RIVERS, along, edgeAt, heading, locate } from '../src/sim/course'
 import { RIVER_BASE, moverPose } from '../src/sim/levels'
-import { FLOAT_SEATS, makeSim } from '../src/sim/river'
+import { makeSim } from '../src/sim/river'
 
 /** Steers for the clearest line a few metres ahead and eases off in the bends. */
 function paddle(n: number, players: number, limit = 240) {
   const level = RIVERS[n], c = level.river!
-  const beans = Array.from({ length: Math.max(2, players) }, (_, i) => ({ slot: players === 1 ? 0 : i, kind: i }))
+  const beans = Array.from({ length: players }, (_, i) => ({ slot: i, kind: i }))
   const sim = makeSim(RIVER_BASE + n, beans, players === 1)
   let aim = 0, think = 0
   while (!sim.done && sim.t < limit) {
@@ -34,12 +34,16 @@ function paddle(n: number, players: number, limit = 240) {
         if (score > best) { best = score; aim = o }
       }
     }
-    const look = c.samples[Math.min(c.samples.length - 1, Math.round((f.s + 3.5) / GAP))]
+    const look = c.samples[Math.min(c.samples.length - 1, Math.round((f.s + 4.5) / GAP))]
     const tx = look.x + Math.sin(look.h) * aim * look.w, ty = look.y - Math.cos(look.h) * aim * look.w
-    const d = Math.hypot(tx - p.x, ty - p.y) || 1, cruise = 6
+    const d = Math.hypot(tx - p.x, ty - p.y) || 1, cruise = 5.5
     const ax = ((tx - p.x) / d) * cruise - v.x, ay = ((ty - p.y) / d) * cruise - v.y
-    const input = { dir: Math.atan2(ay, ax) - heading(c, f.s) + Math.PI / 2, toot: Math.hypot(ax, ay) > 1.6, mega: false }
-    for (const b of sim.beans) b.input = input
+    // Stand on the side opposite to where the raft should go, and toot once there.
+    const want = Math.atan2(ay, ax) + Math.PI, need = Math.hypot(ax, ay) > 1.2
+    for (const b of sim.beans) {
+      const off = want - b.at - sim.pot.getAngle()
+      b.input = { dir: want - heading(c, f.s) + Math.PI / 2, run: need, toot: need && Math.cos(off) > 0.6, mega: false }
+    }
     sim.step()
   }
   return { sim, time: sim.done ? sim.t : Infinity }
@@ -92,12 +96,35 @@ describe('river rules', () => {
     expect(Math.abs(locate(sim.level.river!, x, y).d)).toBeLessThan(1)
     expect(sim.falls).toBe(0)
   })
-  it('spins when only one side toots', () => {
+  const at = (sim: ReturnType<typeof start>, i: number) => Math.sin(sim.beans[i].at + sim.pot.getAngle())
+  it('shoves the raft away from the bean', () => {
     const sim = start()
-    sim.setInput(0, { dir: Math.PI / 2, toot: true, mega: false })
-    for (let i = 0; i < 60; i++) sim.step()
-    expect(Math.abs(sim.view().a)).toBeGreaterThan(0.4)
-    expect(FLOAT_SEATS[4].length).toBe(4)
+    const go = (dir: number, toot: boolean, secs: number) => { for (let i = 0; i < secs * 60; i++) { sim.setInput(0, { dir, run: true, toot, mega: false }); sim.step() } }
+    go(Math.PI, false, 1)
+    expect(Math.cos(sim.beans[0].at)).toBeLessThan(-0.95)
+    const x = sim.view().x
+    go(Math.PI, true, 0.7)
+    expect(sim.view().x).toBeGreaterThan(x + 0.8)
+  })
+  it('stays put on the tube when nobody touches the ring', () => {
+    const sim = start(), was = at(sim, 0)
+    for (let i = 0; i < 60; i++) { sim.setInput(0, { dir: 0, toot: false, mega: false }); sim.step() }
+    expect(at(sim, 0)).toBeCloseTo(was, 1)
+  })
+  it('lets beans pass each other but not share a spot', () => {
+    const sim = start()
+    for (let i = 0; i < 120; i++) { for (const s of [0, 1]) sim.setInput(s, { dir: 0, run: true, toot: false, mega: false }); sim.step() }
+    const gap = sim.beans[0].at - sim.beans[1].at
+    expect(Math.abs(Math.atan2(Math.sin(gap), Math.cos(gap)))).toBeGreaterThan(0.5)
+    const side = Math.sign(gap)
+    for (let i = 0; i < 90; i++) { sim.setInput(0, { dir: side > 0 ? -2.4 : 2.4, run: true, toot: false, mega: false }); sim.setInput(1, { dir: 0, toot: false, mega: false }); sim.step() }
+    expect(Math.cos(sim.beans[0].at)).toBeLessThan(0)
+  })
+  it('needs only one bean when playing alone', () => {
+    const sim = start()
+    sim.goSolo(1, 1)
+    expect(sim.beans.map((b) => b.slot)).toEqual([1])
+    expect(Number.isFinite(sim.beans[0].at)).toBe(true)
   })
   it('carries on from a snapshot when the host changes', () => {
     const { sim } = paddle(1, 2, 20)

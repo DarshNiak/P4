@@ -1,7 +1,7 @@
 import { EMOTES, type Person, drawBean, drawHat } from './render'
 import { FLOAT_R, GAP, drop, heading, locate } from './sim/course'
 import { type Level, moverPose } from './sim/levels'
-import { FLOAT_SEATS } from './sim/river'
+import { RIM } from './sim/river'
 import type { View } from './sim/sim'
 
 /** River Run without WebGL: the same course seen from straight above, always flowing up the screen. */
@@ -81,14 +81,20 @@ export function drawRiver(c: CanvasRenderingContext2D, level: Level, v: View, cl
   c.lineWidth = 0.16; c.strokeStyle = '#fff4dc'; c.stroke()
   disc(0, 0, 0.95, v.boost > 0 ? '#ef6a4c' : '#5a6fa8')
   disc(0, 0, 0.75, '#f0a04b')
-  const seats = FLOAT_SEATS[v.beans.length], said = new Set<number>()
-  v.beans.forEach((b, i) => {
-    const [sx, sy] = seats[i], ca = Math.cos(v.a), sa = Math.sin(v.a)
+  const said = new Set<number>()
+  v.beans.forEach((b) => {
+    const out = v.a + b.at, seen = out + turn
+    if (b.slot === mySlot) {
+      c.fillStyle = '#fffbe8'
+      c.beginPath()
+      for (const [far, off] of [[3.1, 0], [2.35, 0.5], [2.6, 0], [2.35, -0.5]]) c.lineTo(-Math.cos(out) * far - Math.sin(out) * off, -Math.sin(out) * far + Math.cos(out) * off)
+      c.fill()
+    }
     c.save()
-    c.translate(sx * ca - sy * sa, sx * sa + sy * ca)
+    c.translate(Math.cos(out) * RIM, Math.sin(out) * RIM)
     c.rotate(-turn)
     if (b.toot) for (let k = 0; k < 4; k++) {
-      const q = (clock * 2.4 + k / 4) % 1, a = b.dir + Math.PI
+      const q = (clock * 2.4 + k / 4) % 1, a = seen
       c.globalAlpha = 0.6 * (1 - q)
       disc(Math.cos(a) * (0.5 + q * 2.2), Math.sin(a) * (0.5 + q * 2.2), 0.2 + q * 0.4, '#fff0d6')
     }
@@ -97,7 +103,7 @@ export function drawRiver(c: CanvasRenderingContext2D, level: Level, v: View, cl
     c.strokeStyle = b.gas < 25 ? '#ff5b45' : '#b8f28a'
     if (b.slot === mySlot || b.gas < 99) { c.beginPath(); c.arc(0, 0, 0.76, Math.PI / 2, Math.PI / 2 + (b.gas / 100) * Math.PI * 2); c.stroke() }
     c.scale(1, -1)
-    drawBean(c, b.kind, 0.48, { ...b, lookX: Math.cos(b.dir), lookY: -Math.sin(b.dir) })
+    drawBean(c, b.kind, 0.48, { ...b, lookX: -Math.cos(seen), lookY: Math.sin(seen) })
     drawHat(c, people.get(b.slot)?.hat ?? 0, b.kind, 0.48)
     const e = emotes.find((q) => q.slot === b.slot)
     const text = said.has(b.slot) ? '' : e ? EMOTES[e.e] : people.size > 1 ? (b.slot === mySlot ? 'YOU' : people.get(b.slot)?.name ?? '') : ''

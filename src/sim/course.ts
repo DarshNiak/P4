@@ -104,7 +104,7 @@ export const along = (l: Level, v: { x: number; y: number }) => l.river ? locate
 
 export const RIVERS: Level[] = [
   build({
-    id: 'river-broth', name: 'Broth Bend', hint: 'Hold to toot. Up is downstream; drag to steer.',
+    id: 'river-broth', name: 'Broth Bend', hint: 'Toots shove you away from your back. Run round the tube to steer!',
     legs: [[34, 0, 5.2], [26, 55, 5], [20, 0, 5], [34, -100, 5.2], [22, 0, 4.8], [30, 80, 5], [24, 0, 5.4], [26, -50, 5], [44, 15, 5]],
     gates: [76, 146, 200], peppers: [[30, 0], [66, 0.5], [108, -0.4], [160, 0.4], [214, -0.4]],
     bumpers: [[54, -0.55, 1], [94, 0.6, 1.1], [120, -0.6, 1], [172, 0.35, 1.1], [206, 0.6, 1], [226, -0.55, 1]],

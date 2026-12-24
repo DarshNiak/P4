@@ -142,11 +142,11 @@ export class Client implements Game {
     const i = inputs[0]
     if (!this.paused) this.wait = Math.max(0, this.wait - dt)
     this.sinceSend += dt
-    const pressed = i.toot !== this.last.toot || i.mega !== this.last.mega
+    const pressed = i.toot !== this.last.toot || i.mega !== this.last.mega || i.run !== this.last.run
     if (this.playing && (pressed || this.sinceSend > 1 / 30)) {
       this.sinceSend = 0
       this.last = { ...i }
-      this.send({ k: 'input', n: this.n++, dir: Math.round(i.dir * 100) / 100, toot: i.toot, mega: i.mega })
+      this.send({ k: 'input', n: this.n++, dir: Math.round(i.dir * 100) / 100, toot: i.toot, mega: i.mega, run: !!i.run })
     }
     const v = this.buffer.sample(performance.now() / 1000)
     if (!v) return null
