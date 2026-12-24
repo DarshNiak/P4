@@ -1,0 +1,119 @@
+import { LEVELS } from '../sim/levels'
+import { type BeanInput, type View, idleInput } from '../sim/sim'
+import type { Game, GameEvents } from './game'
+import { type ClientMsg, type HostMsg, type Player, SnapBuffer, VERSION, toJson, unpackView } from './protocol'
+import type { Transport } from './transport'
+
+const JOIN_TIMEOUT = 15_000
+
+/** Sends input to the host and plays back what the host says happened. */
+export class Client implements Game {
+  readonly isHost = false
+  mySlot = -1
+  level = 0
+  players: Player[] = []
+  playing = false
+  paused = false
+  ping = 0
+  private host: string | null = null
+  private buffer = new SnapBuffer()
+  private round = -1
+  private n = 0
+  private sinceSend = 0
+  private last: BeanInput = idleInput()
+  private timer: number
+  private pinger: number
+  private blocked = false
+  private over = false
+
+  constructor(private net: Transport, private ev: GameEvents, private me: { pid: string; name: string; kind: number }) {
+    net.onMessage((m, from) => this.receive(m as HostMsg, from))
+    net.onJoin((peer) => this.hello(peer))
+    net.onLeave((peer) => { if (peer === this.host) this.fail('host-left') })
+    net.onBlocked(() => { this.blocked = true })
+    this.timer = window.setTimeout(() => this.fail(this.blocked ? 'blocked' : 'timeout'), JOIN_TIMEOUT)
+    this.pinger = window.setInterval(() => this.send({ k: 'ping', at: Math.round(performance.now()) }), 1000)
+  }
+
+  private hello(peer: string): void {
+    // Only the host answers a hello; other guests ignore it.
+    if (!this.host) this.net.send(toJson({ k: 'hello', v: VERSION, ...this.me }), peer)
+  }
+
+  private send(m: ClientMsg): void { if (this.host) this.net.send(toJson(m), this.host) }
+
+  private fail(why: Parameters<GameEvents['lost']>[0]): void {
+    if (this.over) return
+    this.leave()
+    this.ev.lost(why)
+  }
+
+  private receive(m: HostMsg, from: string): void {
+    if (this.over || typeof m !== 'object' || m === null) return
+    if (this.host && from !== this.host) return
+    if (m.k === 'no') return this.fail(m.why === 'full' ? 'full' : 'version')
+    if (m.k === 'lobby') {
+      if (!Array.isArray(m.players) || m.players.length > 4 || !LEVELS[m.level]) return
+      this.host = from
+      clearTimeout(this.timer)
+      this.players = m.players.map((p) => ({ ...p, name: String(p.name).slice(0, 12), kind: Number(p.kind) & 3 }))
+      this.level = m.level
+      this.mySlot = m.you
+      this.playing = m.playing
+      this.ev.lobby()
+      return
+    }
+    if (!this.host) return
+    switch (m.k) {
+      case 'start':
+        if (!LEVELS[m.level]) return
+        this.level = m.level
+        this.round = m.round
+        this.buffer = new SnapBuffer()
+        this.playing = true
+        this.paused = false
+        this.ev.start(m.level)
+        break
+      case 'snap': {
+        const v = m.r === this.round ? unpackView(m.v) : null
+        if (v) this.buffer.push(m.n, v, performance.now() / 1000)
+        break
+      }
+      case 'pause': this.paused = !!m.on; this.ev.pause(this.paused); break
+      case 'end': this.playing = false; this.ev.end(m.results); break
+      case 'emote': this.ev.emote(m.slot, m.e & 3); break
+      case 'pong': this.ping = Math.round(performance.now() - m.at); break
+      case 'bye': this.fail('host-left'); break
+    }
+  }
+
+  setReady(on: boolean): void { this.send({ k: 'ready', on }) }
+  setKind(kind: number): void { this.send({ k: 'kind', kind }) }
+  vote(): void { this.send({ k: 'vote' }) }
+  emote(e: number): void { this.send({ k: 'emote', e }) }
+
+  frame(dt: number, inputs: BeanInput[]): View | null {
+    const i = inputs[0]
+    this.sinceSend += dt
+    const pressed = i.toot !== this.last.toot || i.mega !== this.last.mega
+    if (this.playing && (pressed || this.sinceSend > 1 / 30)) {
+      this.sinceSend = 0
+      this.last = { ...i }
+      this.send({ k: 'input', n: this.n++, dir: Math.round(i.dir * 100) / 100, toot: i.toot, mega: i.mega })
+    }
+    const v = this.buffer.sample(performance.now() / 1000)
+    if (!v) return null
+    // Show our own bean reacting at once instead of a round trip later.
+    return {
+      ...v,
+      beans: v.beans.map((b) => b.slot === this.mySlot ? { ...b, dir: i.dir, toot: i.toot && b.gas > 1 && b.charge === 0 } : b),
+    }
+  }
+
+  leave(): void {
+    this.over = true
+    clearTimeout(this.timer)
+    clearInterval(this.pinger)
+    this.net.leave()
+  }
+}

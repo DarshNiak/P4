@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft v1, 2026-12-24 |
+| Status | v1 in progress: three levels playable solo and online |
 | Platform | Web browser; phone portrait first, desktop supported |
 | Players | 1–4 online |
 | Hosting | GitHub Pages, static files only |
@@ -41,11 +41,11 @@ The game shares only a broad genre with Fart Together on Steam: co-op physics co
 
 ### Rules
 - The pot is one rigid body. Each bean has a fixed seat on its rim.
-- A toot pushes the pot opposite to the nozzle, applied at that seat, so off-centre thrust also spins it.
-- **Gas:** 100 units. Tooting drains 40/s; resting refills 25/s after 0.4 s.
+- Players drag towards where they want to go; the bean pushes the pot that way, applied at its seat, so off-centre thrust also spins it.
+- **Gas:** 100 units. Tooting drains 36/s. After 0.35 s idle it refills at 42/s, or 85/s while the pot rests on a surface.
 - **Mega toot:** a full 1 s charge spends 50 gas on one strong burst.
 - **Pepper:** fills the whole team's gas and boosts thrust by 50% for 3 s.
-- **Checkpoint:** touching a ladle saves progress. Any player can call a respawn vote; a majority passes, and a solo player respawns at once.
+- **Checkpoint:** reaching a ladle's height saves progress. Any player can call a respawn vote; a majority passes, and a solo player respawns at once.
 - There are no lives. Failure costs height and time only.
 
 All numbers are starting values, held in one config file for tuning.
@@ -75,9 +75,9 @@ Levels are vertical and scroll upward, which suits a portrait screen.
 | 1 | Under the Sink | Basic lift and balance | 2 min |
 | 2 | Cutlery Drawer | Narrow gaps, sliding trays | 3 min |
 | 3 | Stovetop | Timed flames, rising steam | 4 min |
-| 4 | The Fridge | Slippery ledges, swinging doors | 4 min |
-| 5 | Chimney | Side wind, falling soot | 5 min |
-| 6 | Above the Roof | Moving clouds, curious birds | 6 min |
+| 4 (v1.1) | The Fridge | Slippery ledges, swinging doors | 4 min |
+| 5 (v1.1) | Chimney | Side wind, falling soot | 5 min |
+| 6 (v1.1) | Above the Roof | Moving clouds, curious birds | 6 min |
 
 Each level has at least two checkpoints and five peppers. Levels are JSON data, so adding one needs no engine change.
 
@@ -87,7 +87,7 @@ Each level has at least two checkpoints and five peppers. Levels are JSON data, 
 - **Style:** paper cut-out shapes, thick cream outlines, warm kitchen colours. Vector or generated shapes keep downloads small.
 - **Comedy:** beans squash, puff up and panic. Toots are coloured puffs with pitch tied to gas level. Silly, never gross.
 - **Music:** original kitchen percussion that gains layers with height.
-- **Cosmetics:** hats unlocked by local achievements, stored on the device.
+- **Cosmetics (v1.1):** hats unlocked by local achievements, stored on the device.
 
 ## 6. Portrait mobile experience
 
@@ -160,7 +160,7 @@ If the chosen library exposes only reliable channels, drop stale messages by seq
 | Area | Choice |
 |---|---|
 | Language and build | TypeScript, Vite |
-| Rendering | PixiJS |
+| Rendering | Canvas 2D (smaller than PixiJS and enough for this art) |
 | Physics | Planck.js (2D) |
 | Networking | Trystero, WebRTC |
 | Menus | Plain HTML and CSS |
@@ -176,11 +176,11 @@ src/
   input/    touch, mouse, keyboard
   ui/       screens
   audio/
-public/levels/*.json
+  levels/   level data (JSON)
 .github/workflows/deploy.yml
 ```
 
-**GitHub Pages notes:** set Vite's `base` to `/P4/`; use hash links, since Pages has no route rewriting; set the Pages source to GitHub Actions; Pages supplies the HTTPS that WebRTC work needs. Pages on a private repository requires a paid GitHub plan.
+**GitHub Pages notes:** Vite's `base` is relative, so any repository path works; use hash links, since Pages has no route rewriting; set the Pages source to GitHub Actions; Pages supplies the HTTPS that WebRTC work needs. Pages on a private repository requires a paid GitHub plan.
 
 ### Performance targets
 - 60 fps on a mid-range phone from the last four years; never below 30.
@@ -199,7 +199,7 @@ No accounts, analytics or cookies. Nicknames are limited to 12 characters, rende
 | 1 | Solo prototype | Flying a pot in one test level is fun on a real phone |
 | 2 | Online prototype | Two phones, one on Wi-Fi and one on mobile data, finish that level |
 | 3 | Vertical slice | Four players, full lobby, levels 1–2, final art style, live on Pages |
-| 4 | v1 content | All six levels, audio, hats, settings, disconnect handling |
+| 4 | v1 content | Three levels, audio, settings, disconnect handling |
 | 5 | Launch | Acceptance checklist passes |
 
 Prove 1 and 2 before making art. Flight feel and connectivity are the largest risks.
