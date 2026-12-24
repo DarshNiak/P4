@@ -16,13 +16,21 @@ ok(built.status === 0, 'test build')
 const relay = startRelay(7447)
 const server = await preview({ build: { outDir: 'node_modules/.e2e' }, preview: { port: 4179 }, logLevel: 'error' })
 const url = 'http://localhost:4179/'
-const browser = await chromium.launch()
+const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 const errors = []
 const open = async (name, w, h, hash = '') => {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true })
   const p = await ctx.newPage()
   p.on('pageerror', (e) => errors.push(`${name}: ${e.message}`))
+  // This machine draws in software, so keep the picture simple; the checks are about the game.
+  await p.addInitScript(() => { try { if (!localStorage.getItem('bean-voyage')) localStorage.setItem('bean-voyage', JSON.stringify({ quality: 'low' })) } catch { /* blank page */ } })
+  // Several software-drawn 3D pages at once would starve each other, so room tests use the flat fallback.
+  if (!['solo', 'sizes'].includes(name)) await p.addInitScript(() => {
+    const get = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = function (k, ...a) { return k.startsWith('webgl') ? null : get.call(this, k, ...a) }
+  })
   await p.goto(url + hash)
+  await p.waitForSelector('#screen > *')
   return p
 }
 const shot = (p, n) => shots && p.screenshot({ path: `${shots}/${n}.png` })
@@ -37,6 +45,7 @@ try {
   // Solo, at the smallest supported size.
   const s = await open('solo', 320, 568)
   await shot(s, 'home-320')
+  ok(await s.evaluate(() => !!document.getElementById('view').getContext('webgl2')), 'solo is drawn in 3D')
   ok(await fits(s), 'home fits 320 px')
   await click(s, 'Hats')
   ok(await fits(s) && await s.evaluate(() => [...document.querySelectorAll('.card')].every((c) => c.scrollWidth <= c.clientWidth)), 'hats fit 320 px')

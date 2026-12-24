@@ -20,6 +20,8 @@ One-time setup: Settings, then Pages, then **Deploy from a branch**, choose `gh-
 | `npm run e2e` | Two browsers playing over real WebRTC (needs Playwright with Chromium) |
 | `npm run e2e:launch` | Launch checklist: screen sizes, speed, traffic and four browsers finishing together |
 
+The 3D look lives in `src/three/`: every model, texture and effect is made in code, so there are no art files. `src/render.ts` is a flat fallback for devices without WebGL 2.
+
 Flight feel is tuned in `src/sim/config.ts`. Levels are JSON files in `src/levels/`.
 
 ## How online play works

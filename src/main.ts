@@ -7,7 +7,7 @@ import { Host } from './net/host'
 import type { Results } from './net/protocol'
 import { type Transport, cleanCode, newCode, openRoom } from './net/transport'
 import { HATS, earned } from './hats'
-import { BEANS, EMOTES, Renderer, drawBean, drawHat } from './render'
+import { BEANS, EMOTES, type GameRenderer, type Quality, Renderer, drawBean, drawHat } from './render'
 import { CFG } from './sim/config'
 import { LEVELS, getLevel, isDaily, today } from './sim/levels'
 import type { View } from './sim/sim'
@@ -16,10 +16,10 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const stage = $('stage'), screenEl = $('screen'), hud = $('hud'), note = $('note'), emoteBox = $('emotes')
 
 // ---------- saved settings ----------
-interface Save { name: string; kind: number; hat: number; hats: number[]; volume: number; toots: boolean; music: boolean; reduced: boolean; left: boolean; best: Record<string, number> }
+interface Save { name: string; kind: number; hat: number; hats: number[]; volume: number; toots: boolean; music: boolean; reduced: boolean; left: boolean; quality: Quality; best: Record<string, number> }
 const KEY = 'bean-voyage'
 const defaults: Save = {
-  name: '', kind: 0, hat: 0, hats: [], volume: 0.7, toots: true, music: true, left: false, best: {},
+  name: '', kind: 0, hat: 0, hats: [], volume: 0.7, toots: true, music: true, left: false, quality: 'auto', best: {},
   reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
 }
 let save: Save = defaults
@@ -39,14 +39,32 @@ function tabId(): string {
 }
 
 const audio = new Audio()
-const renderer = new Renderer($<HTMLCanvasElement>('view'))
+// Three dimensions where the device can, flat drawings where it cannot.
+let portraits: typeof import('./three/renderer') | null = null
+async function makeRenderer(): Promise<GameRenderer> {
+  try {
+    const three = await import('./three/renderer')
+    const r = new three.Renderer3D($<HTMLCanvasElement>('view'))
+    portraits = three
+    return r
+  } catch (e) {
+    console.warn('3D is not available, using flat graphics.', e)
+    const old = $<HTMLCanvasElement>('view'), fresh = old.cloneNode() as HTMLCanvasElement
+    old.replaceWith(fresh)
+    return new Renderer(fresh)
+  }
+}
+const renderer = await makeRenderer()
+renderer.onPop = (n) => audio.bubble(n)
 const callOut = (e: number) => { game?.emote(e); emoteBox.hidden = true }
 const input = new Input($('view'), $('megaBtn'), callOut)
+let quality: Quality = 'auto'
 const applySettings = () => {
   audio.setVolume(save.volume)
   audio.tootsOn = save.toots
   audio.musicOn = save.music
   renderer.reduced = save.reduced
+  if (quality !== save.quality) renderer.setQuality(quality = save.quality)
   stage.classList.toggle('left', save.left)
 }
 applySettings()
@@ -69,6 +87,7 @@ const btn = (label: string, onclick: () => void, cls = '', disabled = false) =>
   el('button', { class: `big ${cls}`, disabled, onclick: () => { audio.tap(); onclick() } }, label)
 function show(...kids: Kid[]): void {
   const y = screenEl.scrollTop
+  screenEl.className = ''
   screenEl.replaceChildren(...kids)
   screenEl.scrollTop = y
 }
@@ -113,10 +132,13 @@ function goHome(): void {
 function beanPicker(selected: number, taken: Set<number>, hat: number, pick: (k: number) => void): HTMLElement {
   return el('div', { class: 'beans' }, ...BEANS.map((b, k) => {
     const cv = el('canvas', { width: 112, height: 104 })
-    const c = cv.getContext('2d')!
-    c.translate(56, 62)
-    drawBean(c, k, 27)
-    if (k === selected) drawHat(c, hat, k, 27)
+    if (portraits) portraits.beanPortrait(cv, k, k === selected ? hat : 0)
+    else {
+      const c = cv.getContext('2d')!
+      c.translate(56, 62)
+      drawBean(c, k, 27)
+      if (k === selected) drawHat(c, hat, k, 27)
+    }
     const n = el('button', { disabled: taken.has(k), onclick: () => { audio.tap(); pick(k) } }, cv, b.name)
     n.setAttribute('aria-pressed', String(k === selected))
     return n
@@ -128,9 +150,10 @@ function hatPicker(pick: (h: number) => void): HTMLElement {
     const has = i === 0 || save.hats.includes(i)
     const cv = el('canvas', { width: 80, height: 72 })
     const c = cv.getContext('2d')!
-    c.translate(40, 88)
-    if (has) drawHat(c, i, 0, 44)
-    else { c.fillStyle = '#a98f6a'; c.font = '800 34px sans-serif'; c.textAlign = 'center'; c.fillText('?', 0, -38) }
+    if (has && portraits) portraits.hatPortrait(cv, i)
+    else if (has) { c.translate(40, 88); drawHat(c, i, 0, 44) }
+    else {
+      c.translate(40, 88); c.fillStyle = '#a98f6a'; c.font = '800 34px sans-serif'; c.textAlign = 'center'; c.fillText('?', 0, -38) }
     const b = el('button', { disabled: !has, title: has ? h.name : h.how, onclick: () => { audio.tap(); pick(i) } }, cv)
     b.setAttribute('aria-label', has ? h.name : `Locked. ${h.how}`)
     b.setAttribute('aria-pressed', String(save.hat === i))
@@ -158,7 +181,9 @@ function profile(): HTMLElement {
 }
 
 function home(message = ''): void {
-  show(
+  show()
+  screenEl.className = 'home'
+  screenEl.append(
     el('h1', {}, 'Bean', el('br'), 'Voyage'),
     el('p', { class: 'lede' }, 'One flying soup pot. Up to four gassy beans. Nobody can steer it alone.'),
     ...(message ? [el('div', { class: 'card' }, el('p', {}, message))] : []),
@@ -203,12 +228,15 @@ function settings(back: () => void): void {
     i.onchange = () => { save[k] = i.checked; persist(); applySettings() }
     return el('label', { class: 'set' }, label, i)
   }
+  const gfx = el('select', {}, ...(['auto', 'high', 'medium', 'low'] as const).map((q) => el('option', { value: q, selected: save.quality === q }, q[0].toUpperCase() + q.slice(1))))
+  gfx.onchange = () => { save.quality = gfx.value as Quality; persist(); applySettings() }
   const vol = el('input', { type: 'range', min: '0', max: '1', step: '0.05', value: String(save.volume) })
   vol.oninput = () => { save.volume = Number(vol.value); persist(); applySettings() }
   show(
     el('h2', {}, 'Settings'),
     el('div', { class: 'card' }, el('label', { class: 'set' }, 'Volume', vol), check('Toot sounds', 'toots'),
       check('Music', 'music'), check('Reduce motion', 'reduced'), check('Left-handed buttons', 'left')),
+    el('div', { class: 'card' }, el('label', { class: 'set' }, 'Graphics', gfx)),
     el('div', { class: 'card fine' }, el('p', {}, 'Bean Voyage is an original game. It uses open-source libraries: ',
       el('a', { href: './licenses.txt', target: '_blank', rel: 'noopener' }, 'licences'), '.')),
     btn('Done', back),
@@ -489,7 +517,7 @@ function frame(now: number): void {
       react(last, v)
       const s = { x: (v.x - last.x) / dt, y: (v.y - last.y) / dt }
       const jolt = Math.hypot(s.x - speed.x, s.y - speed.y)
-      if (jolt > 4.5 && jolt < 40) { audio.clang(Math.min(1, jolt / 12)); renderer.bump(jolt / 40) }
+      if (jolt > 4.5 && jolt < 40) { audio.clang(Math.min(1, jolt / 12)); renderer.bump(jolt / 40); renderer.land(Math.min(1.2, jolt / 11)) }
       speed = s
     }
     renderer.draw(levelOf(g), v, dt, g.mySlot, new Map(g.players.map((p) => [p.slot, { name: nameOf(p), hat: p.hat }])))
@@ -501,7 +529,7 @@ function frame(now: number): void {
     demo += save.reduced ? 0 : dt
     audio.toots(null)
     renderer.draw(LEVELS[0], {
-      t: demo, x: 5 + Math.sin(demo * 0.6) * 2.2, y: 26 + Math.sin(demo * 1.1) * 0.4, a: Math.sin(demo * 0.6) * 0.2,
+      t: demo, x: 5 + Math.sin(demo * 0.6) * 0.9, y: 26 + Math.sin(demo * 1.1) * 0.4, a: Math.sin(demo * 0.6) * 0.2,
       beans: [0, 1, 2, 3].map((i) => ({ slot: i, kind: i, gas: 100, dir: Math.PI / 2, toot: !save.reduced && Math.sin(demo * 2 + i * 1.7) > 0.2, charge: 0, burst: 0 })),
       peppers: 0, checkpoint: -1, falls: 0, boost: 0, votes: 0, voters: 0, hits: 0, done: false,
     }, dt, -1, new Map(), true)

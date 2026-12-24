@@ -15,7 +15,7 @@ ok(spawnSync('npx', ['vite', 'build', '--outDir', outDir, '--logLevel', 'error']
 const relay = startRelay(7448)
 const server = await preview({ build: { outDir }, preview: { port: 4180 }, logLevel: 'error' })
 const url = 'http://localhost:4180/'
-const browser = await chromium.launch()
+const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 const errors = []
 const open = async (name, w, h, hash = '') => {
   const p = await (await browser.newContext({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true })).newPage()
@@ -27,7 +27,15 @@ const open = async (name, w, h, hash = '') => {
     const send = RTCDataChannel.prototype.send
     RTCDataChannel.prototype.send = function (d) { window.sent += d.byteLength ?? d.size ?? d.length; return send.call(this, d) }
   })
+  // This machine draws in software, so keep the picture simple; the checks are about the game.
+  await p.addInitScript(() => { try { if (!localStorage.getItem('bean-voyage')) localStorage.setItem('bean-voyage', JSON.stringify({ quality: 'low' })) } catch { /* blank page */ } })
+  // Several software-drawn 3D pages at once would starve each other, so room tests use the flat fallback.
+  if (!['solo', 'sizes'].includes(name)) await p.addInitScript(() => {
+    const get = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = function (k, ...a) { return k.startsWith('webgl') ? null : get.call(this, k, ...a) }
+  })
   await p.goto(url + hash)
+  await p.waitForSelector('#screen > *')
   return p
 }
 const click = (p, name) => p.getByRole('button', { name }).first().click()
@@ -42,6 +50,7 @@ const fits = (p) => p.evaluate(() => {
 try {
   for (const [w, h] of [[320, 568], [430, 932]]) {
     const p = await open('sizes', w, h)
+    ok(await p.evaluate(() => !!document.getElementById('view').getContext('webgl2')), 'drawn in 3D')
     ok(await fits(p), `home fits ${w} x ${h}`)
     for (const [go, back] of [['Help', 'Got it'], ['Hats', 'Done'], ['Settings', 'Done'], ['Play solo', 'Back'], ['Create room', 'Back'], ['Join room', 'Back']]) {
       await click(p, go)

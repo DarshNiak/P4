@@ -85,9 +85,12 @@ Each level has at least two checkpoints and five peppers. Levels are JSON data, 
 ## 5. Look and sound
 
 - **Characters:** four beans with distinct silhouettes: Pinto (round), Lima (flat), Kidney (curved), Fava (tall). Colour is never the only identifier.
-- **Style:** paper cut-out shapes, thick cream outlines, warm kitchen colours. Vector or generated shapes keep downloads small.
+- **Style:** glossy clay in soft studio light, fully 3D, with play kept on one plane so controls stay simple. Every model, texture and effect is generated in code, which keeps downloads small.
+- **Oddly satisfying:** ledges squash under the pot, soup slops and settles level, gas swells into doughy puffs, and drifting bubbles pop up a pentatonic scale.
+- **Calm:** slow camera, warm light, floating dust and a gentle generative tune. Beans doze off when the pot rests.
+- **Quality levels:** automatic mode lowers resolution, shadows and glow when a phone falls below about 42 frames a second. Settings can fix a level.
 - **Comedy:** beans squash, puff up and panic. Toots are coloured puffs with pitch tied to gas level. Silly, never gross.
-- **Music:** original kitchen percussion that gains layers with height.
+- **Music:** original generative lullaby that adds notes with height.
 - **Cosmetics:** six hats unlocked by local achievements, stored on the device.
 
 ## 6. Portrait mobile experience
@@ -161,7 +164,7 @@ If the chosen library exposes only reliable channels, drop stale messages by seq
 | Area | Choice |
 |---|---|
 | Language and build | TypeScript, Vite |
-| Rendering | Canvas 2D (smaller than PixiJS and enough for this art) |
+| Rendering | Three.js (WebGL 2), with a flat Canvas 2D fallback |
 | Physics | Planck.js (2D) |
 | Networking | Trystero, WebRTC |
 | Menus | Plain HTML and CSS |

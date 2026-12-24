@@ -8,7 +8,7 @@ export class Audio {
   private ctx: AudioContext | null = null
   private out!: GainNode
   private noise!: AudioBuffer
-  private voices = new Map<number, { osc: OscillatorNode; lfo: OscillatorNode; gain: GainNode }>()
+  private voices = new Map<number, { osc: OscillatorNode; lfo: OscillatorNode; gain: GainNode; on: boolean }>()
   private nextBeat = 0
   private beat = 0
 
@@ -50,10 +50,13 @@ export class Audio {
         osc.connect(trem).connect(lp).connect(gain).connect(this.out)
         osc.start()
         lfo.start()
-        q = { osc, lfo, gain }
+        q = { osc, lfo, gain, on: false }
         this.voices.set(i, q)
       }
       const low = 1 - b.gas / 100
+      // The end of a toot is the funny part.
+      if (q.on && !b.toot && this.tootsOn) this.tone(150 + low * 260, 330 + low * 420, 0.07 + Math.random() * 0.08, 0.1, 'sawtooth')
+      q.on = b.toot
       const base = [78, 62, 92, 70][b.kind]
       q.osc.frequency.setTargetAtTime(base + low * 75 + Math.random() * 9, c.currentTime, 0.03)
       q.lfo.frequency.setTargetAtTime(19 + low * 17 + Math.random() * 5, c.currentTime, 0.04)
@@ -96,25 +99,54 @@ export class Audio {
   pepper(): void { this.tone(500, 1100, 0.16, 0.3, 'triangle'); this.tone(800, 1700, 0.2, 0.2, 'triangle', (this.ctx?.currentTime ?? 0) + 0.09) }
   ladle(): void { for (const f of [660, 990, 1485]) this.tone(f, f * 0.99, 1.1, 0.16) }
   hot(): void { this.hiss(2600, 0.5, 0.5); this.tone(900, 240, 0.25, 0.25, 'square') }
-  clang(power: number): void { this.tone(310, 290, 0.25, 0.2 * power, 'triangle'); this.hiss(1500, 0.06, 0.3 * power) }
+/** A soft, doughy landing. */
+  clang(power: number): void { this.tone(190, 62, 0.2, 0.42 * power); this.tone(420, 240, 0.09, 0.1 * power, 'triangle'); this.hiss(500, 0.1, 0.12 * power) }
   tap(): void { this.tone(420, 560, 0.06, 0.14, 'triangle') }
   win(): void {
     const t = this.ctx?.currentTime ?? 0
     ;[392, 523, 440, 659, 784].forEach((f, i) => this.tone(f, f, 0.35, 0.25, 'triangle', t + i * 0.13))
   }
 
-  /** Kitchen percussion that adds a layer for each third of the climb. */
+  /** Each bubble in a run climbs a pentatonic scale, so any path sounds like a tune. */
+  bubble(n: number): void {
+    const f = SCALE[n % SCALE.length] * (n >= SCALE.length ? 2 : 1) * 2
+    this.tone(f * 0.72, f, 0.05, 0.12)
+    this.tone(f, f * 1.003, 0.5, 0.11, 'sine', (this.ctx?.currentTime ?? 0) + 0.03)
+  }
+
+  /** Slow, generative kitchen lullaby: warm chords, soft plucks, a few more notes as you climb. */
   music(height: number | null): void {
     const c = this.ctx
     if (!c || height === null || !this.musicOn) { this.nextBeat = 0; return }
-    if (this.nextBeat < c.currentTime) this.nextBeat = c.currentTime + 0.05
-    while (this.nextBeat < c.currentTime + 0.15) {
-      const t = this.nextBeat, i = this.beat++ % 16
-      if (i % 8 === 0 || i === 11) this.tone(120, 50, 0.16, 0.26, 'sine', t)
-      if (i % 4 === 2) this.hiss(5200, 0.05, 0.1, t)
-      if (height > 0.33 && [0, 3, 6, 10, 13].includes(i)) this.tone([196, 233, 196, 262, 175][[0, 3, 6, 10, 13].indexOf(i)], 170, 0.14, 0.13, 'triangle', t)
-      if (height > 0.66 && i % 2 === 1) this.tone([784, 932, 1047, 698][(this.beat >> 1) % 4], 690, 0.08, 0.05, 'triangle', t)
-      this.nextBeat += 0.145
+    if (this.nextBeat < c.currentTime) this.nextBeat = c.currentTime + 0.1
+    while (this.nextBeat < c.currentTime + 0.2) {
+      const t = this.nextBeat, i = this.beat++
+      const root = [131, 110, 87.3, 98][Math.floor(i / 16) % 4]
+      if (i % 16 === 0) for (const m of [1, 1.5, 2.52]) this.pad(root * m, 6.2, 0.05, t)
+      if (i % 8 === 0) this.tone(root, root * 0.995, 1.1, 0.14, 'sine', t)
+      if (Math.random() < 0.3 + height * 0.3) {
+        this.step = Math.max(0, Math.min(SCALE.length - 1, this.step + Math.floor(Math.random() * 5) - 2))
+        const f = SCALE[this.step]
+        this.tone(f, f * 0.999, 1.2, 0.085, 'sine', t)
+        this.tone(f * 4, f * 3.98, 0.12, 0.018, 'sine', t)
+      }
+      if (i % 4 === 2) this.hiss(6500, 0.05, 0.018, t)
+      this.nextBeat += 0.36
     }
   }
+
+  private step = 3
+  private pad(f: number, len: number, vol: number, t: number): void {
+    const c = this.ctx!, o = c.createOscillator(), g = c.createGain()
+    o.type = 'triangle'
+    o.frequency.value = f
+    g.gain.setValueAtTime(0.0001, t)
+    g.gain.linearRampToValueAtTime(vol, t + len * 0.4)
+    g.gain.linearRampToValueAtTime(0.0001, t + len)
+    o.connect(g).connect(this.out)
+    o.start(t)
+    o.stop(t + len)
+  }
 }
+
+const SCALE = [262, 294, 330, 392, 440, 523, 587, 659, 784, 880]

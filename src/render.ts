@@ -19,6 +19,20 @@ const THEMES = {
   roof: { back: '#e79a6b', shape: '#f0b184', deep: '#d98459', solid: '#fdf1e4', edge: '#c9a9b4' },
 }
 export interface Person { name: string; hat: number }
+export type Quality = 'auto' | 'high' | 'medium' | 'low'
+
+/** What the game needs from any renderer. The 3D one is the real thing; the flat one below is a safety net. */
+export interface GameRenderer {
+  reduced: boolean
+  onPop: (n: number) => void
+  setQuality(q: Quality): void
+  begin(level: Level): void
+  bump(amount: number): void
+  land(power: number): void
+  emote(slot: number, e: number): void
+  burst(v: View, i: number, dir: number, count: number): void
+  draw(level: Level, v: View, dt: number, mySlot: number, people: Map<number, Person>, title?: boolean): void
+}
 export const EMOTES = ['UP!', '← LEFT', 'RIGHT →', 'OOPS!']
 
 interface Puff { x: number; y: number; vx: number; vy: number; r: number; life: number; max: number; c: string }
@@ -117,8 +131,12 @@ export function drawHat(c: Ctx, hat: number, kind: number, r: number): void {
   c.restore()
 }
 
-export class Renderer {
+/** Flat fallback for devices without WebGL 2. */
+export class Renderer implements GameRenderer {
   reduced = false
+  onPop = () => {}
+  setQuality(): void {}
+  land(): void {}
   private c: Ctx
   private puffs: Puff[] = []
   private camY = 6
