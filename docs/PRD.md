@@ -1,0 +1,232 @@
+# PRD: Bean Voyage (working title)
+
+| | |
+|---|---|
+| Status | Draft v1, 2026-12-24 |
+| Platform | Web browser; phone portrait first, desktop supported |
+| Players | 1–4 online |
+| Hosting | GitHub Pages, static files only |
+
+## 1. Summary
+
+Up to four gassy beans are stuck to the rim of one flying soup pot. Each bean is a thruster. Together they toot the pot up through a giant's house, from the kitchen floor to the clouds. Nobody can steer alone, so the fun is in shouting, overcorrecting and falling.
+
+Open a link, share a room code, play. No install, account or payment.
+
+### Originality
+
+The game shares only a broad genre with Fart Together on Steam: co-op physics comedy with a shared vehicle. Everything a player sees or hears is made for this project: name, characters, vehicle, levels, art, interface, text, music and sounds. Do not import or trace assets, layouts or text from any other game. Check the title for existing games and trademarks before launch.
+
+## 2. Goals and non-goals
+
+**Goals**
+- From opening a link to flying in under 30 seconds.
+- Comfortable one-thumb play in portrait.
+- Funny for four friends on four phones, and playable solo.
+- Runs entirely from GitHub Pages with no server that we operate or pay for.
+
+**Non-goals for v1**
+- Public matchmaking, ranked play, global leaderboards or accounts.
+- Text or voice chat (friends use their own call).
+- Purchases, ads, native apps or a level editor.
+- Strong anti-cheat: rooms are for friends.
+
+## 3. Core gameplay
+
+### Loop
+1. Beans aim and toot to lift, tilt and swing the pot.
+2. The team climbs past obstacles, collecting peppers.
+3. Mistakes drop the pot, often a long way. Ladle checkpoints limit the loss.
+4. Reaching the exit shows time, falls, peppers and joke awards.
+
+### Rules
+- The pot is one rigid body. Each bean has a fixed seat on its rim.
+- A toot pushes the pot opposite to the nozzle, applied at that seat, so off-centre thrust also spins it.
+- **Gas:** 100 units. Tooting drains 40/s; resting refills 25/s after 0.4 s.
+- **Mega toot:** a full 1 s charge spends 50 gas on one strong burst.
+- **Pepper:** fills the whole team's gas and boosts thrust by 50% for 3 s.
+- **Checkpoint:** touching a ladle saves progress. Any player can call a respawn vote; a majority passes, and a solo player respawns at once.
+- There are no lives. Failure costs height and time only.
+
+All numbers are starting values, held in one config file for tuning.
+
+### Scaling by player count
+
+| Players | Seats | Adjustment |
+|---|---|---|
+| 1 | Left and right | One thumb per bean; auto-levelling assist |
+| 2 | Left and right | Slightly higher thrust |
+| 3 | Left, right, bottom | Baseline thrust |
+| 4 | Two left, two right | Lower thrust per bean |
+
+If a player leaves, their seat is removed and thrust is rebalanced.
+
+### Modes
+- **Voyage (v1):** co-op climb through the levels.
+- **Daily Pot (v1.1):** one seeded level per day, generated from the date; best time stored locally.
+- **Pot Race (v2):** two pots of two players.
+
+## 4. Levels
+
+Levels are vertical and scroll upward, which suits a portrait screen.
+
+| # | Level | New idea | Target time |
+|---|---|---|---|
+| 1 | Under the Sink | Basic lift and balance | 2 min |
+| 2 | Cutlery Drawer | Narrow gaps, sliding trays | 3 min |
+| 3 | Stovetop | Timed flames, rising steam | 4 min |
+| 4 | The Fridge | Slippery ledges, swinging doors | 4 min |
+| 5 | Chimney | Side wind, falling soot | 5 min |
+| 6 | Above the Roof | Moving clouds, curious birds | 6 min |
+
+Each level has at least two checkpoints and five peppers. Levels are JSON data, so adding one needs no engine change.
+
+## 5. Look and sound
+
+- **Characters:** four beans with distinct silhouettes: Pinto (round), Lima (flat), Kidney (curved), Fava (tall). Colour is never the only identifier.
+- **Style:** paper cut-out shapes, thick cream outlines, warm kitchen colours. Vector or generated shapes keep downloads small.
+- **Comedy:** beans squash, puff up and panic. Toots are coloured puffs with pitch tied to gas level. Silly, never gross.
+- **Music:** original kitchen percussion that gains layers with height.
+- **Cosmetics:** hats unlocked by local achievements, stored on the device.
+
+## 6. Portrait mobile experience
+
+### Layout
+- Top: height, timer, menu and connection indicator, inside the safe area.
+- Middle: play field, camera biased upward to show what is next.
+- Bottom 30%: thumb zone. Nothing essential is drawn beneath it.
+
+### Controls
+
+| Action | Touch | Desktop |
+|---|---|---|
+| Aim | Drag from where the thumb lands | Mouse, or A/D |
+| Toot | Hold | Hold left button or Space |
+| Mega toot | Hold the Mega button, release | Hold and release Shift |
+| Emote | Tap emote button | 1–4 |
+
+### Requirements
+- Support widths from 320 px; respect notches; use `dvh` units.
+- Block page scroll, pinch zoom and text selection during play.
+- On a phone in landscape, show a "turn me upright" screen; do not rely on browser orientation lock.
+- On desktop, show a centred portrait play field.
+- Start audio on the first tap. Use vibration only where the browser supports it.
+- Touch targets at least 48 px. Options for reduced motion, left hand, volume and muted toots.
+
+### Screens
+Home → Create or Join → Lobby (code, share link, QR, bean picker, ready) → Game → Results → Next level or Lobby.
+
+## 7. Online multiplayer without our own server
+
+### Design
+- Players connect directly by **WebRTC data channels**. The room creator's browser is the host and runs the only authoritative simulation.
+- WebRTC peers must first exchange connection details. GitHub Pages cannot do this, so v1 uses **Trystero** over free public relays, behind a small `Transport` interface so it can be replaced.
+- Public STUN servers help peers find a route.
+- Rooms use random six-character codes, shared as `https://<user>.github.io/<repo>/#ABC234`.
+
+### Limits to accept
+1. **"No server" means none that we run.** Joining still depends on public relays that offer no uptime guarantee. Configure several.
+2. **Some players will not connect.** Without a TURN relay, certain mobile-carrier and office networks block direct connections. Show a clear message after 15 s, suggesting another Wi-Fi network or a different host. A third-party TURN service is the fix if this proves common, but its credentials would be visible in a static site, so they must be short-lived or quota-limited.
+3. **The host matters.** A locked or backgrounded host phone stops the simulation.
+4. **Peers can see each other's IP addresses.** State this on the Create and Join screens.
+
+### Sync
+
+| Data | Direction | Rate | Channel |
+|---|---|---|---|
+| Aim, toot, sequence number | Client → host | 30 Hz and on change | Unreliable, latest wins |
+| Pot and moving-object state | Host → clients | 20 Hz | Unreliable, latest wins |
+| Start, checkpoint, pepper, vote, finish | Host → clients | On event | Reliable, ordered |
+| Ping | Both | 1 Hz | Unreliable |
+
+If the chosen library exposes only reliable channels, drop stale messages by sequence number and test the result on mobile data before Milestone 2 closes.
+
+- Physics runs at a fixed 60 Hz on the host.
+- Clients render about 100 ms behind and interpolate. Their own puff, sound and bean animation play instantly to hide delay.
+- The host validates message shape, range and rate, and ignores anything invalid.
+- Protocol version is checked on join; a mismatch asks the player to refresh.
+
+### Connection cases
+
+| Case | Behaviour |
+|---|---|
+| Client drops | Seat idles for 20 s, then is removed; rejoining restores it |
+| Host backgrounds | Game pauses for everyone with a notice |
+| Host leaves | v1: return to Home, checkpoint kept locally. v1.1: host migration |
+| Room full or in progress | Clear message; late joiners enter at the next level |
+
+## 8. Technical plan
+
+| Area | Choice |
+|---|---|
+| Language and build | TypeScript, Vite |
+| Rendering | PixiJS |
+| Physics | Planck.js (2D) |
+| Networking | Trystero, WebRTC |
+| Menus | Plain HTML and CSS |
+| Saves | `localStorage` |
+| Tests | Vitest; Playwright with several browser contexts |
+| Deploy | GitHub Actions to GitHub Pages |
+
+```
+src/
+  sim/      physics, rules, tuning config (no DOM or network code)
+  net/      Transport, room, messages, interpolation
+  render/   camera, sprites, effects
+  input/    touch, mouse, keyboard
+  ui/       screens
+  audio/
+public/levels/*.json
+.github/workflows/deploy.yml
+```
+
+**GitHub Pages notes:** set Vite's `base` to `/P4/`; use hash links, since Pages has no route rewriting; set the Pages source to GitHub Actions; Pages supplies the HTTPS that WebRTC work needs. Pages on a private repository requires a paid GitHub plan.
+
+### Performance targets
+- 60 fps on a mid-range phone from the last four years; never below 30.
+- First load under 3 MB compressed, interactive within 5 s on 4G.
+- Under 15 KB/s per client in each direction.
+- Playable at 150 ms round trip with 2% packet loss.
+- Current and previous major versions of iOS Safari, Android Chrome, and desktop Chrome, Edge, Firefox and Safari.
+
+### Privacy
+No accounts, analytics or cookies. Nicknames are limited to 12 characters, rendered as plain text and sent only to the room.
+
+## 9. Milestones
+
+| # | Deliverable | Done when |
+|---|---|---|
+| 1 | Solo prototype | Flying a pot in one test level is fun on a real phone |
+| 2 | Online prototype | Two phones, one on Wi-Fi and one on mobile data, finish that level |
+| 3 | Vertical slice | Four players, full lobby, levels 1–2, final art style, live on Pages |
+| 4 | v1 content | All six levels, audio, hats, settings, disconnect handling |
+| 5 | Launch | Acceptance checklist passes |
+
+Prove 1 and 2 before making art. Flight feel and connectivity are the largest risks.
+
+## 10. v1 acceptance checklist
+
+- [ ] The site loads from the GitHub Pages URL with no failed requests.
+- [ ] A shared link puts a friend in the lobby in two taps or fewer.
+- [ ] Four devices, at least two of them phones, finish a level together.
+- [ ] All devices agree on checkpoints, peppers and finish time.
+- [ ] Every screen works at 320 × 568 and 430 × 932 in portrait without clipping.
+- [ ] Losing a client does not end the game; losing the host shows a clear message.
+- [ ] A blocked connection gives a helpful error within 15 s.
+- [ ] Solo play works after load with the network off.
+- [ ] Every asset is original or has a recorded licence that permits use.
+
+## 11. Risks
+
+| Risk | Response |
+|---|---|
+| Flight is frustrating, not funny | Tune in Milestone 1; auto-levelling; generous checkpoints |
+| Direct connections fail on mobile networks | Test early on real carriers; clear errors; optional TURN |
+| Public relays go down | Several relays; replaceable `Transport` |
+| Host phone overheats or lags | Host-only physics budget; suggest the fastest device hosts |
+
+## 12. Open questions
+
+1. Is the title Bean Voyage acceptable, subject to a name check?
+2. Is a third-party TURN service acceptable if too many players cannot connect?
+3. Should host migration move from v1.1 into v1?
