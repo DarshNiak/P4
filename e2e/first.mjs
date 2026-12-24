@@ -114,7 +114,7 @@ try {
   await click(g, 'Menu')
   await click(host, 'Menu'); await click(host, 'Back to lobby')
   await host.locator('.code').waitFor()
-  await click(g, 'Keep climbing')
+  await click(g, 'Keep going')
   await ready.waitFor()
   ok(await g.locator('#hud').isHidden(), 'a climb can be called off, even with a guest in the menu')
   await ready.click()

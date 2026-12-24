@@ -5,10 +5,13 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import { BEANS, EMOTES, type GameRenderer, type Person, type Quality } from '../render'
 import { type Level, zoneOn } from '../sim/levels'
+import { type Fix, drop, heading, locate } from '../sim/course'
+import { FLOAT_SEATS } from '../sim/river'
 import { SEATS, type View } from '../sim/sim'
 import { Bean, makeHat } from './beans'
 import { Bubbles, Motes, Pool, Rings } from './fx'
 import { LOOKS, seeded, studio } from './materials'
+import { RiverWorld, SKY, doughnut } from './river'
 import { Pot, World } from './world'
 
 const FOV = 34
@@ -60,15 +63,23 @@ export class Renderer3D implements GameRenderer {
   private scene = new THREE.Scene()
   private cam = new THREE.PerspectiveCamera(FOV, 0.5, 1, 90)
   private composer: EffectComposer | null = null
+  private bloom: UnrealBloomPass | null = null
   private sun = new THREE.DirectionalLight('#fff', 2.6)
   private sky = new THREE.HemisphereLight('#fff', '#c98', 0.75)
-  private world: World | null = null
+  private world: World | RiverWorld | null = null
+  private float = doughnut()
+  private afloat = false
+  private yaw = 0
+  private wake = new Rings(18)
+  private wakeAt = 0
+  /** Bubbles live on the game's flat plane, so on a river that plane is laid down. */
+  private bubbleBox = new THREE.Group()
   private pot = new Pot()
   private rig = new THREE.Group()
   private beans: Bean[] = []
   private gauges: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>[] = []
   private labels = new Map<number, { sprite: THREE.Sprite; key: string }>()
-  private puffs = new Pool(new THREE.IcosahedronGeometry(1, 3), new THREE.MeshStandardMaterial({ roughness: 1, emissive: '#ffffff', emissiveIntensity: 0.1 }), 240, true)
+  private puffs = new Pool(new THREE.IcosahedronGeometry(1, 2), new THREE.MeshStandardMaterial({ roughness: 1, emissive: '#ffffff', emissiveIntensity: 0.1 }), 240, true)
   private crumbs = new Pool(new THREE.SphereGeometry(1, 10, 8), new THREE.MeshStandardMaterial({ roughness: 0.35 }), 160, false)
   private paper = new Pool(new THREE.BoxGeometry(1, 0.6, 0.12), new THREE.MeshStandardMaterial({ roughness: 0.6 }), 200, false)
   private rings = new Rings()
@@ -109,7 +120,10 @@ export class Renderer3D implements GameRenderer {
     this.sun.shadow.radius = 5
     Object.assign(this.sun.shadow.camera, { left: -9, right: 9, top: 15, bottom: -15, near: 1, far: 50 })
     this.rig.add(this.pot.root)
-    this.scene.add(this.sun, this.sun.target, this.sky, this.rig, this.puffs.mesh, this.crumbs.mesh, this.paper.mesh, this.rings.root, this.motes.points, this.bubbles.mesh)
+    this.scene.add(this.sun, this.sun.target, this.sky, this.rig, this.puffs.mesh, this.crumbs.mesh, this.paper.mesh, this.rings.root, this.motes.points, this.bubbleBox, this.wake.root)
+    this.bubbleBox.add(this.bubbles.mesh)
+    this.float.visible = false
+    this.rig.add(this.float)
     new ResizeObserver(() => this.resize()).observe(canvas)
     this.setQuality('auto')
   }
@@ -139,7 +153,9 @@ export class Renderer3D implements GameRenderer {
       const target = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 })
       this.composer = new EffectComposer(this.gl, target)
       this.composer.addPass(new RenderPass(this.scene, this.cam))
-      this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(4, 4), 0.26, 0.6, 1.05))
+      this.bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.26, 0.6, 1.05)
+      this.composer.addPass(this.bloom)
+      this.tuneBloom()
       this.composer.addPass(new OutputPass())
     }
     this.w = 0
@@ -161,6 +177,9 @@ export class Renderer3D implements GameRenderer {
   }
 
   /** In automatic mode, steps down when a phone cannot keep up. It never steps back up mid-game. */
+  /** Test builds read this to keep an eye on drawing cost. */
+  get cost(): { calls: number; triangles: number } { return { ...this.gl.info.render } }
+
   private pace(dt: number): void {
     if (this.quality !== 'auto' || this.tier === 0 || dt > 0.2) return
     this.avg += (dt - this.avg) * 0.05
@@ -171,22 +190,61 @@ export class Renderer3D implements GameRenderer {
   begin(level: Level): void {
     if (this.world?.level !== level) {
       if (this.world) { this.scene.remove(this.world.root); this.world.dispose() }
-      this.world = new World(level)
+      this.world = level.river ? new RiverWorld(level) : new World(level)
       this.scene.add(this.world.root)
-      const L = LOOKS[level.theme]
+      this.launch(level)
+      const L = level.river ? { sky: SKY, light: '#fff2d8', wall: '#f3b98a' } : LOOKS[level.theme]
       this.scene.background = new THREE.Color(L.sky)
-      this.scene.fog = new THREE.Fog(L.sky, 34, level.theme === 'roof' ? 95 : 70)
+      this.scene.fog = new THREE.Fog(L.sky, level.river ? 48 : 34, level.river ? 125 : level.theme === 'roof' ? 95 : 70)
       this.sun.color.set(L.light)
       this.sky.color.set(L.light)
       this.sky.groundColor.set(L.wall)
     }
-    this.bubbles.fill(bubbleSpots(level))
+    this.bubbles.fill(level.river ? riverBubbles(level) : bubbleSpots(level))
     this.puffs.clear()
     this.crumbs.clear()
     this.emotes = []
     this.last = null
     this.snap = true
     this.shake = this.still = 0
+  }
+
+  /** Swaps between the side-on climbing set and the chase camera. */
+  private launch(level: Level): void {
+    const on = this.afloat = !!level.river
+    this.float.visible = on
+    this.pot.lean(!on)
+    this.pot.root.scale.setScalar(on ? 0.98 : 1)
+    this.pot.root.position.y = on ? 0.42 : 0
+    this.rig.rotation.set(0, 0, 0)
+    this.motes.points.visible = !on
+    this.wake.root.visible = on
+    this.bubbleBox.rotation.x = on ? -Math.PI / 2 : 0
+    this.bubbleBox.position.y = on ? 0.7 : 0
+    this.cam.fov = on ? 58 : FOV
+    this.cam.far = on ? 170 : 90
+    this.cam.up.set(0, 1, 0)
+    this.cam.updateProjectionMatrix()
+    const s = on ? 17 : 0
+    Object.assign(this.sun.shadow.camera, on ? { left: -s, right: s, top: s * 1.5, bottom: -s, near: 1, far: 80 } : { left: -9, right: 9, top: 15, bottom: -15, near: 1, far: 50 })
+    this.sun.shadow.camera.updateProjectionMatrix()
+    // Beans and rings are mounted differently, so have them made afresh.
+    this.clearBeans()
+    this.tuneBloom()
+  }
+
+  /** The river is full of pale cream, so only true highlights may glow there. */
+  private tuneBloom(): void {
+    if (!this.bloom) return
+    this.bloom.strength = this.afloat ? 0.1 : 0.26
+    this.bloom.threshold = this.afloat ? 1.6 : 1.05
+  }
+
+  private clearBeans(): void {
+    for (const b of this.beans) { this.rig.remove(b.root); b.dispose() }
+    for (const g of this.gauges) { g.removeFromParent(); g.material.dispose() }
+    this.beans = []
+    this.gauges = []
   }
 
   bump(a: number): void { if (!this.reduced) this.shake = Math.min(0.7, this.shake + a * 0.6) }
@@ -196,6 +254,13 @@ export class Renderer3D implements GameRenderer {
     if (!v || !this.world) return
     this.world.land(v.x, v.y, power)
     for (const b of this.beans) b.poke(power * 2.6)
+    if (this.afloat) {
+      for (let i = 0; i < 6 + power * 12; i++) {
+        const a = Math.random() * 6.283
+        this.crumbs.add({ x: v.x + Math.cos(a) * 1.7, y: 0.2, z: -v.y + Math.sin(a) * 1.7, vx: Math.cos(a) * 3, vy: 3 + Math.random() * 3, vz: Math.sin(a) * 3, r: 0.06 + Math.random() * 0.07, life: 0.9 }, i & 1 ? '#ffb56b' : '#ff9a3d')
+      }
+      return
+    }
     if (power < 0.35) return
     this.rings.add(v.x, v.y - 0.75, 0.2, 0.9 + power, '#fff6e4', true, 0.55)
     for (let i = 0; i < 6 + power * 6; i++) {
@@ -227,6 +292,13 @@ export class Renderer3D implements GameRenderer {
   }
 
   burst(v: View, i: number, dir: number, count: number): void {
+    if (this.afloat) {
+      for (let k = 0; k < count; k++) this.riverPuff(v, i, dir, 1.8)
+      const [x, z] = this.riverSeat(v, i)
+      this.rings.add(x, 0.5, z, 3, BEANS[v.beans[i].kind].puff, true)
+      this.beans[i]?.poke(6)
+      return
+    }
     for (let k = 0; k < count; k++) this.puff(v, i, dir, 1.7)
     const [x, y] = this.seat(v, i)
     this.rings.add(x - Math.cos(dir) * 0.5, y - Math.sin(dir) * 0.5, 0.3, 2.3, BEANS[v.beans[i].kind].puff)
@@ -263,6 +335,7 @@ export class Renderer3D implements GameRenderer {
     this.resize()
     this.pace(dt)
     this.clock += dt
+    if (level.river) return this.drawRiver(level, v, dt, mySlot, people)
     const calm = this.reduced, p = this.last
     const live = !!p && dt > 0 && Math.hypot(v.x - p.x, v.y - p.y) < 3
     const k = Math.min(1, dt * 14)
@@ -278,8 +351,7 @@ export class Renderer3D implements GameRenderer {
     this.rig.rotation.z = v.a
     this.pot.update(dt, this.clock, ax * k, Math.hypot(ax, ay) * k, v.a, v.boost > 0)
     if (this.beans.length !== v.beans.length || this.beans.some((b, i) => b.kind !== v.beans[i].kind)) {
-      for (const b of this.beans) { this.rig.remove(b.root); b.dispose() }
-      for (const g of this.gauges) { this.rig.remove(g); g.material.dispose() }
+      this.clearBeans()
       this.beans = v.beans.map((b) => new Bean(b.kind))
       this.gauges = v.beans.map(() => gauge())
       for (const b of this.beans) this.rig.add(b.root)
@@ -344,6 +416,127 @@ export class Renderer3D implements GameRenderer {
     this.last = v
   }
 
+  // ---------- River Run ----------
+  private riverSeat(v: View, i: number): [number, number] {
+    const [sx, sy] = FLOAT_SEATS[v.beans.length][i], c = Math.cos(v.a), s = Math.sin(v.a)
+    return [v.x + sx * c - sy * s, -(v.y + sx * s + sy * c)]
+  }
+
+  private riverPuff(v: View, i: number, dir: number, power: number): void {
+    const [x, z] = this.riverSeat(v, i), a = dir + this.yaw - Math.PI / 2 + Math.PI + (Math.random() - 0.5) * 0.6
+    const sp = (3.5 + Math.random() * 3.5) * power, c = Math.cos(a), s = -Math.sin(a)
+    this.puffs.add({ x: x + c * 0.5, y: 0.85 + Math.random() * 0.2, z: z + s * 0.5, vx: c * sp + this.vx * 0.4, vy: 0.6 + Math.random(), vz: s * sp - this.vy * 0.4,
+      r: (0.13 + Math.random() * 0.12) * (0.7 + power * 0.4), life: 0.75 + Math.random() * 0.5 }, BEANS[v.beans[i].kind].puff)
+  }
+
+  /** Chase view: the river runs up the screen and the pot sits in the lower half. */
+  private drawRiver(level: Level, v: View, dt: number, mySlot: number, people: Map<number, Person>): void {
+    const c = level.river!, calm = this.reduced, p = this.last
+    const fix: Fix = locate(c, v.x, v.y), sink = drop(c, fix)
+    const live = !!p && dt > 0 && Math.hypot(v.x - p.x, v.y - p.y) < 3, k = Math.min(1, dt * 14)
+    const nx = live ? (v.x - p!.x) / dt : 0, ny = live ? (v.y - p!.y) / dt : 0
+    const ax = nx - this.vx, ay = ny - this.vy
+    this.vx += ax * k
+    this.vy += ay * k
+    const want = heading(c, fix.s)
+    this.yaw = this.snap || !live ? want : this.yaw + (want - this.yaw) * (1 - Math.exp(-dt * 7))
+    const fx = Math.cos(this.yaw), fy = Math.sin(this.yaw)
+    const speed = this.vx * fx + this.vy * fy, slide = this.vx * fy - this.vy * fx
+    const pull = ax * fy - ay * fx
+    if (live) this.riverCheer(level, v, p!)
+    this.still = Math.hypot(this.vx, this.vy) < 0.3 ? this.still + dt : 0
+
+    this.rig.position.set(v.x, 0.16 - sink + (calm ? 0 : Math.sin(this.clock * 2.3) * 0.05), -v.y)
+    // Rock with the push, then turn; the order keeps the rocking level with the camera.
+    const roll = calm ? 0 : THREE.MathUtils.clamp(-slide * 0.018 + Math.sin(this.clock * 1.7) * 0.02, -0.2, 0.2) - Math.sign(fix.d) * Math.min(1.2, sink * 0.14)
+    const pitch = calm ? 0 : THREE.MathUtils.clamp(speed * 0.008, -0.1, 0.14)
+    const q = this.rig.quaternion.setFromAxisAngle(tmpV.set(fx, 0, -fy), roll)
+    q.multiply(tmpQ.setFromAxisAngle(tmpV.set(fy, 0, fx), pitch)).multiply(tmpQ.setFromAxisAngle(tmpV.set(0, 1, 0), v.a))
+    this.pot.update(dt, this.clock, pull * k, Math.hypot(ax, ay) * k, 0, v.boost > 0)
+    if (this.beans.length !== v.beans.length || this.beans.some((b, i) => b.kind !== v.beans[i].kind)) {
+      this.clearBeans()
+      this.beans = v.beans.map((b) => new Bean(b.kind))
+      this.gauges = v.beans.map(() => gauge())
+      for (const b of this.beans) { b.root.scale.setScalar(1.35); this.rig.add(b.root) }
+      this.scene.add(...this.gauges)
+    }
+    v.beans.forEach((b, i) => {
+      const [sx, sy] = FLOAT_SEATS[v.beans.length][i], bean = this.beans[i]
+      bean.root.position.set(sx, 1, -sy)
+      // They sit like rowers, facing back, so everyone can see the faces they pull.
+      bean.root.rotation.y = this.yaw - Math.PI / 2 - v.a
+      bean.update(dt, {
+        gas: b.gas, toot: b.toot, charge: b.charge, dir: b.dir, tilt: 0, vx: slide, vy: sink > 0.1 ? -9 : speed * 0.35,
+        asleep: false, clock: this.clock + i * 0.37, hat: people.get(b.slot)?.hat ?? 0,
+      })
+      const g = this.gauges[i], u = g.material.uniforms, [x, z] = this.riverSeat(v, i)
+      g.position.set(x, 1.18 - sink, z)
+      g.scale.setScalar(1.35)
+      g.quaternion.copy(this.cam.quaternion)
+      u.gas.value += (b.gas / 100 - u.gas.value) * Math.min(1, dt * 16)
+      u.show.value += ((b.slot === mySlot ? 1 : b.gas > 99 ? 0 : 0.75) - u.show.value) * Math.min(1, dt * 8)
+      if (b.toot && Math.random() < dt * 48) this.riverPuff(v, i, b.dir, 1)
+    })
+    this.pot.tint(TEAM_POTS[0])
+    this.haunting(null, dt, people)
+
+    this.world!.update(v.t, dt, this.clock, v.checkpoint, v.peppers, calm)
+    if (live && sink === 0 && Math.hypot(this.vx, this.vy) > 1.5 && this.clock - this.wakeAt > 0.13) {
+      this.wakeAt = this.clock
+      this.wake.add(v.x - fx * 1.2, 0.06, -(v.y - fy * 1.2), 2.5, '#fff0d8', true, 1.5)
+    }
+    this.bubbles.update(dt, calm ? 0 : this.clock, live ? { x: v.x, y: v.y, r: 1.9 } : null, (b) => {
+      this.combo = this.clock - this.comboAt < 1.6 ? this.combo + 1 : 0
+      this.comboAt = this.clock
+      this.onPop(this.combo)
+      this.rings.add(b.x, 0.9, -b.y, b.r * 2.6, '#ffffff', true, 0.4)
+      for (let n = 0; n < 7; n++) { const a = (n / 7) * 6.283; this.crumbs.add({ x: b.x + Math.cos(a) * b.r, y: 0.9, z: -b.y + Math.sin(a) * b.r, vx: Math.cos(a) * 2.4, vy: 2.4, vz: Math.sin(a) * 2.4, r: 0.04, life: 0.6 }, '#e4fbff') }
+    })
+    this.puffs.update(dt)
+    this.crumbs.update(dt)
+    this.paper.update(dt)
+    this.rings.update(dt)
+    this.wake.update(dt)
+
+    // --- camera
+    this.shake = Math.max(0, this.shake - dt * 2.2)
+    const ease = this.snap ? 1 : 1 - Math.exp(-dt * 9)
+    // Stay partly on the middle of the river so weaving left and right is easy to read.
+    const mid = fix.d * 0.4, tx = v.x - Math.sin(fix.h) * mid, ty = v.y + Math.cos(fix.h) * mid
+    if (this.snap || Math.hypot(tx - this.camX, ty - this.camY) > 12) { this.camX = tx; this.camY = ty }
+    this.camX += (tx - this.camX) * ease
+    this.camY += (ty - this.camY) * ease
+    const pace = calm ? 0 : THREE.MathUtils.clamp(speed, 0, 12) / 12
+    this.zoom += (pace - this.zoom) * (this.snap ? 1 : Math.min(1, dt * 2))
+    this.snap = false
+    const back = 9.5 + this.zoom * 2, up = 10.5 + this.zoom, j = () => (Math.random() - 0.5) * this.shake * 0.4
+    this.cam.position.set(this.camX - fx * back + j(), up + j(), -(this.camY - fy * back))
+    this.cam.lookAt(this.camX + fx * 5, 0.3, -(this.camY + fy * 5))
+    this.sun.position.set(this.camX - 14, 30, -this.camY + 12)
+    this.sun.target.position.set(this.camX + fx * 6, 0, -(this.camY + fy * 6))
+    this.tags(v, mySlot, people, false)
+    if (this.composer) this.composer.render(dt)
+    else this.gl.render(this.scene, this.cam)
+    this.last = v
+  }
+
+  private riverCheer(level: Level, v: View, p: View): void {
+    const got = v.peppers & ~p.peppers
+    level.peppers.forEach(([x, y], i) => {
+      if (!(got & (1 << i))) return
+      this.rings.add(x, 1, -y, 3, '#ffd166', true)
+      for (let k = 0; k < 18; k++) { const a = (k / 18) * 6.283; this.crumbs.add({ x, y: 1, z: -y, vx: Math.cos(a) * 5, vy: 4, vz: Math.sin(a) * 5, r: 0.07 + Math.random() * 0.06, life: 1 }, k & 1 ? '#ff4b3a' : '#ffd166') }
+    })
+    const party = (n: number, spread: number) => {
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * 6.283, s = spread * Math.random()
+        this.paper.add({ x: v.x + Math.cos(a) * 2, y: 1.5, z: -v.y + Math.sin(a) * 2, vx: Math.cos(a) * s + this.vx * 0.6, vy: 5 + Math.random() * 6, vz: Math.sin(a) * s - this.vy * 0.6, r: 0.13 + Math.random() * 0.1, life: 1.8 + Math.random() }, HAPPY[i % HAPPY.length])
+      }
+    }
+    if (v.checkpoint > p.checkpoint) { party(30, 5); this.rings.add(v.x, 0.4, -v.y, 5, '#ffe08a', true, 1) }
+    if (v.done && !p.done) party(160, 9)
+  }
+
   /** The rival pot: same models, see-through, a step behind the action so it never hides yours. */
   private haunting(v: View | null, dt: number, people: Map<number, Person>): void {
     const key = v ? v.beans.map((b) => `${b.slot}.${b.kind}`).join() : ''
@@ -405,11 +598,11 @@ export class Renderer3D implements GameRenderer {
   private tags(v: View, mySlot: number, people: Map<number, Person>, title: boolean): void {
     this.emotes = this.emotes.filter((e) => e.until > this.clock)
     const used = new Set<number>()
-    if (!title) v.beans.forEach((b, i) => {
-      if (used.has(b.slot)) return
+    if (!title) for (const [i, b] of v.beans.entries()) {
+      if (used.has(b.slot)) continue
       const e = this.emotes.find((q) => q.slot === b.slot)
       const text = e ? EMOTES[e.e] : people.size > 1 ? (b.slot === mySlot ? 'YOU' : people.get(b.slot)?.name ?? '') : ''
-      if (!text) return
+      if (!text) continue
       used.add(b.slot)
       const key = `${e ? 1 : 0}${text}`
       let l = this.labels.get(b.slot)
@@ -419,9 +612,16 @@ export class Renderer3D implements GameRenderer {
         this.labels.set(b.slot, l)
         this.scene.add(l.sprite)
       }
+      if (this.afloat) {
+        const [x, z] = this.riverSeat(v, i)
+        l.sprite.position.set(x, 2.3 + (people.get(b.slot)?.hat ? 0.4 : 0) + (e ? 0.4 : 0), z)
+        l.sprite.scale.y = e ? 1 : 0.62
+        l.sprite.scale.x = l.sprite.scale.y * ((l.sprite.material.map!.image as HTMLCanvasElement).width / 88)
+        continue
+      }
       const [x, y] = this.seat(v, i)
       l.sprite.position.set(Math.min(8.6, Math.max(1.4, x)), y + (people.get(b.slot)?.hat ? 1.35 : 1.05) + (e ? 0.25 : 0), 1.3)
-    })
+    }
     for (const slot of [...this.labels.keys()]) if (!used.has(slot)) this.dropLabel(slot)
   }
 
@@ -432,6 +632,19 @@ export class Renderer3D implements GameRenderer {
     l.sprite.material.dispose()
     this.labels.delete(slot)
   }
+}
+
+const tmpV = new THREE.Vector3(), tmpQ = new THREE.Quaternion()
+/** Strings of bubbles that mark a pleasing line down the river. */
+function riverBubbles(level: Level): { x: number; y: number; r: number }[] {
+  const c = level.river!, out: { x: number; y: number; r: number }[] = []
+  for (let s = 14; s < level.exit; s += 2.3) {
+    if (Math.floor(s / 14) % 3 === 2) continue
+    const p = c.samples[Math.round(s * 2)], d = Math.sin(s * 0.21) * p.w * 0.55
+    const x = p.x + Math.sin(p.h) * d, y = p.y - Math.cos(p.h) * d
+    if (c.bumpers.every((b) => Math.hypot(b.x - x, b.y - y) > b.r + 0.8) && level.peppers.every(([a, b]) => Math.hypot(a - x, b - y) > 1.6)) out.push({ x, y, r: 0.3 + (out.length % 3) * 0.07 })
+  }
+  return out
 }
 
 function gauge(): THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> {

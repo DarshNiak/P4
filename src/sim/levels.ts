@@ -5,6 +5,7 @@ import fridge from '../levels/fridge.json'
 import chimney from '../levels/chimney.json'
 import roof from '../levels/roof.json'
 import { makeDaily, makeRace } from './daily'
+import { type Course, RIVERS } from './course'
 
 /** Centre-based rectangle. Movers slide by (dx, dy) or spin (rad/s). */
 export interface Block {
@@ -26,11 +27,15 @@ export interface Level {
   start: [number, number]; exit: number
   blocks: Block[]; movers: Block[]; flames: Zone[]; steam: Steam[]; critters?: Critter[]
   checkpoints: [number, number][]; peppers: [number, number][]
+  /** Set on River Run levels, which are seen from above and behind. */
+  river?: Course
 }
 
 export const LEVELS = [sink, drawer, stovetop, fridge, chimney, roof] as unknown as Level[]
 
 export const PRACTICE = 99
+export const RIVER_BASE = 200
+export const isRiver = (n: number) => !!RIVERS[n - RIVER_BASE]
 const practice: Level = {
   id: 'practice', name: 'Practice Flight', theme: 'sink', hint: '', start: [5, 1], exit: 23,
   blocks: [{ x: 2.4, y: 7, w: 4.8, h: 0.7 }, { x: 7.6, y: 14, w: 4.8, h: 0.7 }],
@@ -43,6 +48,7 @@ const made = new Map<number, Level>()
 export function getLevel(n: number): Level | null {
   if (LEVELS[n]) return LEVELS[n]
   if (n === PRACTICE) return practice
+  if (isRiver(n)) return RIVERS[n - RIVER_BASE]
   if (!isDaily(n) && !isRace(n)) return null
   if (!made.has(n)) {
     if (made.size > 8) made.clear()

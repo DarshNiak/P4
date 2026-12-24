@@ -1,7 +1,7 @@
 import { getLevel } from '../sim/levels'
 import { type BeanInput, type View, idleInput } from '../sim/sim'
 import type { Game, GameEvents } from './game'
-import { type ClientMsg, type HostMsg, type Mode, type Player, SnapBuffer, VERSION, toJson, unpackView } from './protocol'
+import { HAT_COUNT, parseMode, type ClientMsg, type HostMsg, type Mode, type Player, SnapBuffer, VERSION, toJson, unpackView } from './protocol'
 import type { Transport } from './transport'
 
 const JOIN_TIMEOUT = 15_000
@@ -92,8 +92,8 @@ export class Client implements Game {
       this.heir = null
       this.epoch = Number(m.epoch) || 0
       clearTimeout(this.timer)
-      this.players = m.players.map((p) => ({ ...p, name: String(p.name).slice(0, 12), kind: Number(p.kind) & 3, hat: Number(p.hat) & 7, peer: String(p.peer), team: Number(p.team) & 1 }))
-      this.mode = m.mode === 'race' ? 'race' : 'climb'
+      this.players = m.players.map((p) => ({ ...p, name: String(p.name).slice(0, 12), kind: Number(p.kind) & 3, hat: Math.min(HAT_COUNT - 1, Math.max(0, Math.floor(Number(p.hat)) || 0)), peer: String(p.peer), team: Number(p.team) & 1 }))
+      this.mode = parseMode(m.mode)
       this.score = [0, 1].map((i) => Number(m.score?.[i]) || 0)
       this.level = m.level
       this.mySlot = m.you

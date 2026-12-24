@@ -69,8 +69,9 @@ h2 { margin: 0; color: var(--cream); font-size: 32px; font-weight: 900; line-hei
 .row > * { flex: 1; min-width: 0; }
 label { display: block; font-weight: 700; }
 input[type=text] { width: 100%; height: 50px; margin-top: 6px; border: 2px solid var(--ink); border-radius: 14px; padding: 0 14px; font-size: 18px; background: #fff; user-select: text; -webkit-user-select: text; }
+.tabs.n3 { gap: 6px; } .tabs.n3 .big { font-size: 16px; padding: 8px 2px; }
 .three .big { font-size: 17px; padding: 8px 4px; }
-.hats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; margin-top: 10px; }
+.hats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; margin-top: 10px; }
 .hats button { background: #ecd9b8; border: 3px solid transparent; border-radius: 12px; padding: 0; min-height: 48px; }
 .hats button[aria-pressed=true] { border-color: var(--red); background: #ffe2a8; }
 .hats button:disabled { opacity: .6; cursor: default; }

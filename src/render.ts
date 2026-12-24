@@ -1,5 +1,6 @@
 import { CFG } from './sim/config'
 import { type Block, type Level, critterPose, moverPose, zoneOn, zonePhase } from './sim/levels'
+import { drawRiver } from './river2d'
 import { BEAN_R, POT_SHAPE, SEATS, type View } from './sim/sim'
 
 export const BEANS = [
@@ -33,7 +34,7 @@ export interface GameRenderer {
   burst(v: View, i: number, dir: number, count: number): void
   draw(level: Level, v: View, dt: number, mySlot: number, people: Map<number, Person>, title?: boolean): void
 }
-export const EMOTES = ['UP!', '← LEFT', 'RIGHT →', 'OOPS!']
+export const EMOTES = ['GO!', '← LEFT', 'RIGHT →', 'OOPS!']
 
 interface Puff { x: number; y: number; vx: number; vy: number; r: number; life: number; max: number; c: string }
 type Ctx = CanvasRenderingContext2D
@@ -128,6 +129,9 @@ export function drawHat(c: Ctx, hat: number, kind: number, r: number): void {
     shape('#f6b13d', () => c.ellipse(0, -0.7, 0.27, 0.55, 0.15, 0, 7))
     c.fillStyle = '#c98a1f'
     for (const [x, y] of [[-0.08, -1], [0.12, -0.8], [-0.1, -0.6], [0.08, -0.4]]) { c.beginPath(); c.arc(x, y, 0.05, 0, 7); c.fill() }
+  } else if (hat === 8) {
+    shape('#ff8fb4', () => c.ellipse(0, -0.15, 0.62, 0.3, 0, 0, 7))
+    c.fillStyle = '#8f4a2e'; c.beginPath(); c.ellipse(0, -0.2, 0.2, 0.08, 0, 0, 7); c.fill()
   } else {
     c.strokeStyle = INK; c.lineWidth = 0.12
     c.beginPath(); c.moveTo(0, 0.1); c.lineTo(0, -0.5); c.moveTo(-0.6, -0.25); c.lineTo(0.6, -0.25); c.stroke()
@@ -197,6 +201,10 @@ export class Renderer implements GameRenderer {
 
   draw(level: Level, v: View, dt: number, mySlot: number, people: Map<number, Person>, title = false): void {
     this.clock += dt
+    if (level.river) {
+      this.emotes = this.emotes.filter((e) => e.until > this.clock)
+      return drawRiver(this.c, level, v, this.clock, mySlot, people, this.emotes)
+    }
     const c = this.c, S = this.scale
     const viewH = this.canvas.height / S
     // The pot rides at 60% down the screen: more view of what is coming, clear of thumbs.

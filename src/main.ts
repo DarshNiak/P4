@@ -4,13 +4,14 @@ import { Input } from './input'
 import { Client } from './net/client'
 import type { Game, GameEvents } from './net/game'
 import { Host } from './net/host'
-import { type Results, TEAMS } from './net/protocol'
+import { type Mode, type Results, TEAMS } from './net/protocol'
 import { type Transport, cleanCode, newCode, openRoom } from './net/transport'
 import { HATS, earned } from './hats'
 import { BEANS, EMOTES, type GameRenderer, type Quality, Renderer, drawBean, drawHat } from './render'
 import { CFG } from './sim/config'
 import { Practice, STEPS } from './practice'
-import { LEVELS, PRACTICE, getLevel, isDaily, today } from './sim/levels'
+import { RIVERS, along } from './sim/course'
+import { LEVELS, PRACTICE, RIVER_BASE, getLevel, isDaily, today } from './sim/levels'
 import type { View } from './sim/sim'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
@@ -200,11 +201,22 @@ function home(message = ''): void {
   )
 }
 
+let picked: 'climb' | 'river' = 'climb'
+function tabs(now: string, options: [string, string][], pick: (id: string) => void): HTMLElement {
+  return el('div', { class: `row tabs n${options.length}` }, ...options.map(([id, label]) => {
+    const b = btn(label, () => pick(id), id === now ? 'gold' : 'alt')
+    b.setAttribute('aria-pressed', String(id === now))
+    return b
+  }))
+}
 function levelSelect(): void {
+  const river = picked === 'river'
   show(
-    el('h2', {}, 'Pick a climb'),
-    ...LEVELS.map((l, i) => {
-      const b = btn('', () => startSolo(i), 'alt level')
+    el('h2', {}, 'Play solo'),
+    tabs(picked, [['climb', 'Climb'], ['river', 'River Run']], (id) => { picked = id as typeof picked; levelSelect() }),
+    el('p', { class: 'lede' }, river ? 'Ride the soup rapids in a doughnut.' : 'Fly the pot to the top.'),
+    ...(river ? RIVERS : LEVELS).map((l, i) => {
+      const b = btn('', () => startSolo(river ? RIVER_BASE + i : i), 'alt level')
       b.append(l.name, el('small', {}, save.best[l.id] ? `Best ${time(save.best[l.id])}` : `${l.exit} m`))
       return b
     }),
@@ -222,6 +234,7 @@ function howTo(): void {
       p('Mega:', 'hold the button for a second, then let go for one big blast.'),
       p('Solo', 'gives you two beans. One thumb moves both; two thumbs drive one each.'),
       p('Peppers', 'fill everyone’s gas and add power. Ladles save your place.'),
+      p('River Run:', 'the pot rides down a soup river. Up the screen is downstream. Mind the forks, and the edges with no crust!'),
       p('Pot Race:', 'in a room, split into two teams and race to the top. The see-through pot is the other team. Best of three wins.'),
       p('↺', 'returns the pot to the last ladle. With friends, most of you must press it.')),
     el('div', { class: 'card fine' }, el('p', {}, 'Keyboard: arrows or WASD to fly, Shift for mega, 1–4 to call out.')),
@@ -322,20 +335,15 @@ function lobby(): void {
       ...(save.hats.length ? [hatPicker((h) => { save.hat = h; persist(); g.setLook(me?.kind ?? save.kind, h) })] : [])),
   ]
   if (g instanceof Host) {
-    const tab = (label: string, mode: 'climb' | 'race') => {
-      const b = btn(label, () => g.setMode(mode), g.mode === mode ? 'gold' : 'alt')
-      b.setAttribute('aria-pressed', String(g.mode === mode))
-      return b
-    }
     items.push(
-      el('div', { class: 'row' }, tab('Climb together', 'climb'), tab('Pot Race', 'race')),
+      tabs(g.mode, [['climb', 'Climb'], ['river', 'River Run'], ['race', 'Pot Race']], (id) => g.setMode(id as Mode)),
       racing ? el('p', { class: 'lede' }, 'Best of three. A new course every round.')
-        : btn(`Level: ${level.name}`, () => g.setLevel(isDaily(g.level) ? 0 : g.level + 1 < LEVELS.length ? g.level + 1 : today()), 'alt'),
+        : btn(`Level: ${level.name}`, () => g.setLevel(g.mode === 'river' ? RIVER_BASE + ((g.level - RIVER_BASE + 1) % RIVERS.length) : isDaily(g.level) ? 0 : g.level + 1 < LEVELS.length ? g.level + 1 : today()), 'alt'),
       racing && !waiting.length ? btn(g.canStart ? 'Start race' : 'Each team needs a player', () => g.start(), 'go', !g.canStart)
         : btn(waiting.length ? `Waiting for ${nameOf(waiting[0])}` : g.players.length > 1 ? 'Start' : 'Start alone', () => g.start(), 'go', waiting.length > 0))
   } else {
     items.push(
-      el('p', { class: 'lede' }, g.playing ? 'They are mid-climb. You join on the next one.' : racing ? 'Next: Pot Race, best of three' : `Next: ${level.name}`),
+      el('p', { class: 'lede' }, g.playing ? 'They have already set off. You join on the next one.' : racing ? 'Next: Pot Race, best of three' : `Next: ${level.name}`),
       btn(me?.ready ? 'Not ready' : 'Ready!', () => g.setReady(!me?.ready), me?.ready ? 'alt go' : 'go'))
   }
   items.push(btn('Leave', goHome, 'ghost'))
@@ -387,8 +395,9 @@ function resultScreen(): void {
       line('Big falls', String(r.falls)), line('Peppers', `${r.peppers} of ${l.peppers.length}`), ...awards)),
   ]
   if (g instanceof Host) {
-    if (!isDaily(g.level) && g.level + 1 < LEVELS.length) items.push(btn(`Next: ${LEVELS[g.level + 1].name}`, () => { g.level++; g.start() }))
-    items.push(btn('Climb again', () => g.start(), 'alt'))
+    const next = isDaily(g.level) ? null : getLevel(g.level + 1)
+    if (next) items.push(btn(`Next: ${next.name}`, () => { g.level++; g.start() }))
+    items.push(btn(l.river ? 'Ride again' : 'Climb again', () => g.start(), 'alt'))
     if (!g.solo) items.push(btn('Back to lobby', () => backToLobby(g), 'alt'))
   } else items.push(el('p', { class: 'lede' }, 'The host picks what is next.'))
   items.push(btn(solo() ? 'Home' : 'Leave', goHome, 'ghost'))
@@ -412,7 +421,7 @@ function pauseMenu(): void {
   input.reset()
   // Solo stops the clock; friends keep flying while you look at the menu.
   if (g instanceof Host && g.solo) g.setPaused(true)
-  show(el('h2', {}, 'Taking a breather'), btn('Keep climbing', closeMenu), 
+  show(el('h2', {}, 'Taking a breather'), btn('Keep going', closeMenu), 
     ...(g instanceof Host ? [g.solo ? btn('Start over', () => g.start(), 'alt') : btn('Back to lobby', () => backToLobby(g), 'alt')] : []),
     btn('Settings', () => settings(pauseMenu), 'alt'), btn('Leave', goHome, 'ghost'))
 }
@@ -551,11 +560,11 @@ const heightEl = $('height'), clockEl = $('clock'), netEl = $('net'), pin = $('p
 const setText = (n: HTMLElement, t: string) => { if (n.textContent !== t) n.textContent = t }
 
 function drawHud(g: Game, v: View): void {
-  const l = levelOf(g)
-  setText(heightEl, `${Math.max(0, Math.round(v.y - 1))} m`)
+  const l = levelOf(g), at = along(l, v)
+  setText(heightEl, `${Math.max(0, Math.round(l.river ? at - 6 : at - 1))} m`)
   setText(clockEl, time(v.t))
   setText(netEl, g.isHost ? (solo() ? '' : 'Host') : g.ping ? `${g.ping} ms` : '')
-  pin.style.bottom = `${Math.min(100, Math.max(0, (v.y / l.exit) * 100))}%`
+  pin.style.bottom = `${Math.min(100, Math.max(0, (at / l.exit) * 100))}%`
   const q = v.rival
   raceEl.hidden = pin2.hidden = !q
   if (q) {
@@ -581,7 +590,7 @@ function drawHud(g: Game, v: View): void {
     fingerEl.className = s.show
     $('megaBtn').classList.toggle('nudge', s.show === 'mega')
   } else if (g.paused && !menuOpen) msg = g.isHost ? '' : 'Paused: the host stepped away'
-  else if (!v.beans.some((b) => b.slot === g.mySlot)) msg = 'Watching. You join on the next climb.'
+  else if (!v.beans.some((b) => b.slot === g.mySlot)) msg = 'Watching. You join on the next one.'
   else if (v.votes) msg = `Back to the ladle? ${v.votes} of ${Math.floor(v.voters / 2) + 1} votes`
   else if (v.t < 7) msg = l.hint
   else if (performance.now() < helpUntil) msg = 'Tricky bit! Your gas lasts longer until the next ladle.'
@@ -596,6 +605,7 @@ function react(prev: View, v: View): void {
   if (v.falls > prev.falls && v.falls - fallsAt === CFG.helpAfter) helpUntil = performance.now() + 5000
   if (v.peppers !== prev.peppers) { audio.pepper(); renderer.bump(0.2) }
   if (v.checkpoint > prev.checkpoint) audio.ladle()
+  if (v.falls > prev.falls && game && levelOf(game).river) audio.plop()
   if (v.hits > prev.hits) { audio.hot(); renderer.bump(0.8); navigator.vibrate?.(60) }
   v.beans.forEach((b, i) => {
     const p = prev.beans[i]
@@ -624,7 +634,7 @@ function frame(now: number): void {
     }
     renderer.draw(levelOf(g), v, dt, g.mySlot, new Map(g.players.map((p) => [p.slot, { name: nameOf(p), hat: p.hat, team: g.mode === 'race' ? p.team : 0 }])))
     audio.toots(running ? v : null)
-    audio.music(running ? v.y / levelOf(g).exit : null)
+    audio.music(running ? along(levelOf(g), v) / levelOf(g).exit : null)
     if (g.playing) drawHud(g, v)
     last = v
   } else {
@@ -646,7 +656,12 @@ document.addEventListener('visibilitychange', () => {
 })
 addEventListener('pagehide', () => { game?.leave() })
 
-if (import.meta.env.VITE_TEST) Object.assign(window, { warp: (x: number, y: number) => { if (game instanceof Host) game.warp(x, y) } })
+if (import.meta.env.VITE_TEST) Object.assign(window, { gfx: renderer, ride: (s: number, off: number) => {
+  const c = game && levelOf(game).river
+  if (!c || !(game instanceof Host)) return
+  const p = c.samples[Math.round(s * 2)]
+  game.warp(p.x + Math.sin(p.h) * p.w * off, p.y - Math.cos(p.h) * p.w * off)
+}, warp: (x: number, y: number) => { if (game instanceof Host) game.warp(x, y) } })
 
 // ---------- go ----------
 const linked = cleanCode(location.hash.slice(1))

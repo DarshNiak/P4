@@ -1,12 +1,12 @@
 import type { JsonValue } from '@trystero-p2p/core/types'
 import type { BeanInput, Stats, View } from '../sim/sim'
 
-export const VERSION = 3
-export const HAT_COUNT = 8
+export const VERSION = 4
+export const HAT_COUNT = 9
 export const MAX_PLAYERS = 4
 
 export interface Player { slot: number; name: string; kind: number; hat: number; ready: boolean; online: boolean; host: boolean; peer: string; team: number }
-export type Mode = 'climb' | 'race'
+export type Mode = 'climb' | 'river' | 'race'
 export const TEAMS = ['Blueberry', 'Raspberry'] as const
 /** Rounds needed to take the match. */
 export const WIN_AT = 2
@@ -37,6 +37,7 @@ export type ClientMsg =
   | { k: 'emote'; e: number }
   | { k: 'ping'; at: number }
 
+export const parseMode = (v: unknown): Mode => v === 'race' || v === 'river' ? v : 'climb'
 export const toJson = (m: HostMsg | ClientMsg) => m as unknown as JsonValue
 
 const num = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi

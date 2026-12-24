@@ -124,6 +124,8 @@ export class Audio {
     this.tone(640, 300, 0.16, 0.34 * p, 'triangle')
     this.hiss(900, 0.12, 0.35 * p)
   }
+  /** Over the edge and into the picnic. */
+  plop(): void { this.tone(900, 160, 0.5, 0.3, 'triangle'); this.tone(240, 520, 0.14, 0.4, 'sine', (this.ctx?.currentTime ?? 0) + 0.5); this.hiss(700, 0.35, 0.5, (this.ctx?.currentTime ?? 0) + 0.5) }
   tap(): void { this.tone(620, 820, 0.08, 0.22, 'triangle') }
   count(go: boolean): void { const f = go ? 880 : 440; this.tone(f, f, go ? 0.6 : 0.28, 0.42, 'triangle') }
   /** A deflating little sigh for the runners-up. */

@@ -118,7 +118,7 @@ try {
   await click(host, 'Back to lobby')
   await g.getByRole('button', { name: 'Ready!' }).waitFor()
   ok(true, 'guests follow the host back to the lobby')
-  await click(host, 'Climb together')
+  await host.getByRole('button', { name: 'Climb', exact: true }).click()
   await host.getByRole('button', { name: /^Level:/ }).waitFor()
   ok(errors.length === 0, `no page errors or failed requests ${errors.join('; ')}`)
 } catch (e) { console.error(e.message, errors); process.exitCode = 1 } finally {

@@ -29,7 +29,7 @@ export const SEATS: Record<number, [number, number][]> = {
 export const BEAN_R = 0.38
 export const POT_SHAPE: [number, number][] = [[-0.72, -0.5], [0.72, -0.5], [0.9, 0.5], [-0.9, 0.5]]
 
-interface Bean extends BeanSpec {
+export interface Bean extends BeanSpec {
   gas: number; rest: number; charge: number; burst: number; tooting: boolean
   input: BeanInput; tootTime: number; megas: number
 }
@@ -45,28 +45,17 @@ export class Sim {
   boost = 0
   hits = 0
   done = false
-  private movers: Body[]
-  private solo: boolean
-  private votes = new Map<number, number>()
-  private hotUntil = 0
-  private peak = 0
-  private fallsHere = 0
+  protected movers: Body[]
+  protected solo: boolean
+  protected votes = new Map<number, number>()
+  protected hotUntil = 0
+  protected peak = 0
+  protected fallsHere = 0
 
   constructor(readonly level: Level, beans: BeanSpec[], solo: boolean) {
     this.solo = solo
-    this.world = new World({ gravity: new Vec2(0, -CFG.gravity) })
-    const W = CFG.worldWidth
-    const wall = this.world.createBody()
-    const top = level.exit + 40
-    wall.createFixture({ shape: new Box(0.5, top, new Vec2(-0.5, top - 5), 0), friction: 0.05 })
-    wall.createFixture({ shape: new Box(0.5, top, new Vec2(W + 0.5, top - 5), 0), friction: 0.05 })
-    wall.createFixture({ shape: new Box(W, 1, new Vec2(W / 2, -1), 0), friction: 0.7 })
-    for (const b of level.blocks) {
-      wall.createFixture({
-        shape: new Box(b.w / 2, b.h / 2, new Vec2(b.x, b.y), b.a ?? 0),
-        friction: b.slip ? 0.02 : 0.7, restitution: 0.12,
-      })
-    }
+    this.world = new World({ gravity: new Vec2(0, level.river ? 0 : -CFG.gravity) })
+    this.buildWalls()
     this.movers = level.movers.map((m) => {
       const p = moverPose(m, 0)
       const body = this.world.createBody({ type: 'kinematic', position: new Vec2(p.x, p.y), angle: p.a })
@@ -79,6 +68,22 @@ export class Sim {
     })
     this.setBeans(beans)
     this.peak = level.start[1]
+  }
+
+  protected buildWalls(): void {
+    const { level } = this
+    const W = CFG.worldWidth
+    const wall = this.world.createBody()
+    const top = level.exit + 40
+    wall.createFixture({ shape: new Box(0.5, top, new Vec2(-0.5, top - 5), 0), friction: 0.05 })
+    wall.createFixture({ shape: new Box(0.5, top, new Vec2(W + 0.5, top - 5), 0), friction: 0.05 })
+    wall.createFixture({ shape: new Box(W, 1, new Vec2(W / 2, -1), 0), friction: 0.7 })
+    for (const b of level.blocks) {
+      wall.createFixture({
+        shape: new Box(b.w / 2, b.h / 2, new Vec2(b.x, b.y), b.a ?? 0),
+        friction: b.slip ? 0.02 : 0.7, restitution: 0.12,
+      })
+    }
   }
 
   /** Rebuild the seats, for example after a player leaves. Existing beans keep their state. */
@@ -97,6 +102,10 @@ export class Sim {
       this.pot.destroyFixture(f)
       f = next
     }
+    this.buildHull()
+  }
+
+  protected buildHull(): void {
     this.pot.createFixture({
       shape: new Polygon(POT_SHAPE.map(([x, y]) => new Vec2(x, y))), density: 1, friction: 0.5, restitution: 0.15,
     })
@@ -104,6 +113,14 @@ export class Sim {
       this.pot.createFixture({ shape: new Circle(new Vec2(x, y), BEAN_R), density: 0.1, friction: 0.4, restitution: 0.3 })
     }
     this.pot.setMassData({ mass: 1, center: new Vec2(0, 0), I: CFG.inertia })
+  }
+
+  /** How this kind of level flies. `turn` rotates every push. */
+  protected feel(): { thrust: number; drain: number; refill: number; leverage: number; turn: number; seats: [number, number][] } {
+    return {
+      thrust: CFG.totalThrust[this.beans.length], drain: CFG.gasDrain, leverage: CFG.leverage, turn: 0,
+      refill: this.isResting() ? CFG.gasRefillResting : CFG.gasRefill, seats: SEATS[this.beans.length],
+    }
   }
 
   /** Take over a climb from a snapshot when the previous host has gone. */
@@ -173,13 +190,13 @@ export class Sim {
       body.setAngularVelocity((p.a - body.getAngle()) / dt)
     })
 
-    const resting = this.isResting()
-    const force = (CFG.totalThrust[n] / n) * (this.boost > 0 ? CFG.pepperBoost : 1)
+    const feel = this.feel()
+    const force = (feel.thrust / n) * (this.boost > 0 ? CFG.pepperBoost : 1)
     this.beans.forEach((b, i) => {
       const inp = b.input
-      const dx = Math.cos(inp.dir), dy = Math.sin(inp.dir)
-      const seat = SEATS[n][i]
-      const arm = pot.getWorldVector(new Vec2(seat[0], seat[1])).mul(CFG.leverage)
+      const dx = Math.cos(inp.dir + feel.turn), dy = Math.sin(inp.dir + feel.turn)
+      const seat = feel.seats[i]
+      const arm = pot.getWorldVector(new Vec2(seat[0], seat[1])).mul(feel.leverage)
 
       if (inp.mega && b.gas > 5) b.charge = Math.min(1, b.charge + dt / CFG.megaCharge)
       else if (b.charge > 0) {
@@ -197,18 +214,29 @@ export class Sim {
 
       b.tooting = inp.toot && b.gas > 0 && b.charge === 0
       if (b.tooting) {
-        b.gas = Math.max(0, b.gas - CFG.gasDrain * (this.fallsHere >= CFG.helpAfter ? CFG.helpDrain : 1) * dt)
+        b.gas = Math.max(0, b.gas - feel.drain * (this.fallsHere >= CFG.helpAfter ? CFG.helpDrain : 1) * dt)
         b.rest = 0
         b.tootTime += dt
         pot.applyForce(new Vec2(dx * force, dy * force), pot.getWorldCenter().clone().add(arm), true)
       } else {
         b.rest += dt
         if (b.rest > CFG.gasDelay) {
-          b.gas = Math.min(CFG.gasMax, b.gas + (resting ? CFG.gasRefillResting : CFG.gasRefill) * dt)
+          b.gas = Math.min(CFG.gasMax, b.gas + feel.refill * dt)
         }
       }
     })
 
+    this.forces(t)
+    this.world.step(dt, 8, 3)
+    this.tick++
+    this.boost = Math.max(0, this.boost - dt)
+    for (const [slot, until] of this.votes) if (until < t) this.votes.delete(slot)
+    this.checkTriggers()
+  }
+
+  /** Everything besides the beans that pushes the pot around. */
+  protected forces(t: number): void {
+    const pot = this.pot
     const k = this.solo ? CFG.righting.solo : CFG.righting.team
     pot.applyTorque(-Math.sin(pot.getAngle()) * k * CFG.inertia, true)
 
@@ -237,23 +265,11 @@ export class Sim {
         this.hits++
       }
     }
-
-    this.world.step(dt, 8, 3)
-    this.tick++
-    this.boost = Math.max(0, this.boost - dt)
-    for (const [slot, until] of this.votes) if (until < t) this.votes.delete(slot)
-    this.checkTriggers()
   }
 
-  private checkTriggers(): void {
+  protected checkTriggers(): void {
     const p = this.pot.getPosition()
-    this.level.peppers.forEach(([x, y], i) => {
-      if (!(this.peppers & (1 << i)) && Math.hypot(p.x - x, p.y - y) < CFG.pickupRadius) {
-        this.peppers |= 1 << i
-        this.boost = CFG.pepperTime
-        for (const b of this.beans) b.gas = CFG.gasMax
-      }
-    })
+    this.collect(p, CFG.pickupRadius)
     // Reaching a ladle's height is enough; flying past one should never cost progress.
     this.level.checkpoints.forEach(([, y], i) => {
       if (i > this.checkpoint && p.y > y - 0.4) { this.checkpoint = i; this.fallsHere = 0 }
@@ -263,7 +279,17 @@ export class Sim {
     if (p.y > this.level.exit) this.done = true
   }
 
-  private isResting(): boolean {
+  protected collect(p: { x: number; y: number }, reach: number): void {
+    this.level.peppers.forEach(([x, y], i) => {
+      if (!(this.peppers & (1 << i)) && Math.hypot(p.x - x, p.y - y) < reach) {
+        this.peppers |= 1 << i
+        this.boost = CFG.pepperTime
+        for (const b of this.beans) b.gas = CFG.gasMax
+      }
+    })
+  }
+
+  protected isResting(): boolean {
     for (let c = this.pot.getContactList(); c; c = c.next) {
       if (c.contact.isTouching()) return true
     }

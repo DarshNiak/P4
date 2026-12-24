@@ -1,0 +1,110 @@
+import { describe, expect, it } from 'vitest'
+import { FLOAT_R, GAP, RIVERS, along, edgeAt, heading, locate } from '../src/sim/course'
+import { RIVER_BASE, moverPose } from '../src/sim/levels'
+import { FLOAT_SEATS, makeSim } from '../src/sim/river'
+
+/** Steers for the clearest line a few metres ahead and eases off in the bends. */
+function paddle(n: number, players: number, limit = 240) {
+  const level = RIVERS[n], c = level.river!
+  const beans = Array.from({ length: Math.max(2, players) }, (_, i) => ({ slot: players === 1 ? 0 : i, kind: i }))
+  const sim = makeSim(RIVER_BASE + n, beans, players === 1)
+  let aim = 0, think = 0
+  while (!sim.done && sim.t < limit) {
+    const p = sim.pot.getPosition(), v = sim.pot.getLinearVelocity(), f = locate(c, p.x, p.y)
+    if (sim.t >= think) {
+      think = sim.t + 0.15
+      let best = -Infinity
+      for (let o = -0.62; o <= 0.63; o += 0.155) {
+        let score = -Math.abs(o) * 0.7 - Math.abs(o - aim) * 1.2
+        for (let s = f.s + 1; s < f.s + 11; s += 1) {
+          const q = c.samples[Math.min(c.samples.length - 1, Math.round(s / GAP))], d = o * q.w
+          const x = q.x + Math.sin(q.h) * d, y = q.y - Math.cos(q.h) * d, when = sim.t + (s - f.s) / 5
+          const near = 1.5 - (s - f.s) / 12
+          const gap = (r: number) => { if (r < FLOAT_R + 0.5) score -= (FLOAT_R + 0.5 - r) * 4 * near }
+          for (const b of c.bumpers) gap(Math.hypot(b.x - x, b.y - y) - b.r)
+          for (const w of c.whirls) gap(Math.hypot(w.x - x, w.y - y) - w.r * 0.4)
+          for (const m of level.movers) {
+            const g = moverPose(m, when), dx = x - g.x, dy = y - g.y
+            const lx = dx * Math.cos(g.a) + dy * Math.sin(g.a), ly = dy * Math.cos(g.a) - dx * Math.sin(g.a)
+            gap(Math.hypot(Math.max(0, Math.abs(lx) - m.w / 2), Math.max(0, Math.abs(ly) - m.h / 2)))
+          }
+          const side = Math.sign(d)
+          if (side && edgeAt(c, s, side)) gap(q.w - Math.abs(d) - 0.8)
+        }
+        if (score > best) { best = score; aim = o }
+      }
+    }
+    const look = c.samples[Math.min(c.samples.length - 1, Math.round((f.s + 3.5) / GAP))]
+    const tx = look.x + Math.sin(look.h) * aim * look.w, ty = look.y - Math.cos(look.h) * aim * look.w
+    const d = Math.hypot(tx - p.x, ty - p.y) || 1, cruise = 6
+    const ax = ((tx - p.x) / d) * cruise - v.x, ay = ((ty - p.y) / d) * cruise - v.y
+    const input = { dir: Math.atan2(ay, ax) - heading(c, f.s) + Math.PI / 2, toot: Math.hypot(ax, ay) > 1.6, mega: false }
+    for (const b of sim.beans) b.input = input
+    sim.step()
+  }
+  return { sim, time: sim.done ? sim.t : Infinity }
+}
+
+RIVERS.forEach((level, n) => describe(level.name, () => {
+  const c = level.river!
+  for (const players of [1, 2, 3, 4]) {
+    it(`can be finished by ${players}`, () => {
+      const { sim, time } = paddle(n, players)
+      console.log(level.id, players, 'time', time.toFixed(0), 'falls', sim.falls, 'hits', sim.hits, 's', along(level, sim.view()).toFixed(0), 'of', level.exit)
+      expect(time).toBeLessThan(200)
+    })
+  }
+  it('never crosses itself', () => {
+    for (let i = 0; i < c.samples.length; i += 4) for (let j = i + 60; j < c.samples.length; j += 4) {
+      expect(Math.hypot(c.samples[i].x - c.samples[j].x, c.samples[i].y - c.samples[j].y)).toBeGreaterThan(17)
+    }
+  })
+  it('keeps ladles away from hazards', () => {
+    for (const [x, y] of level.checkpoints) {
+      for (const b of c.bumpers) expect(Math.hypot(b.x - x, b.y - y)).toBeGreaterThan(b.r + FLOAT_R + 0.5)
+      for (const m of level.movers) expect(Math.hypot(m.x - x, m.y - y)).toBeGreaterThan(m.spin ? m.w / 2 + FLOAT_R : 3)
+    }
+    expect(level.peppers.length).toBe(5)
+  })
+}))
+
+describe('river rules', () => {
+  const start = () => makeSim(RIVER_BASE + 2, [{ slot: 0, kind: 0 }, { slot: 1, kind: 1 }], false)
+  it('drifts downstream on its own', () => {
+    const sim = start()
+    for (let i = 0; i < 180; i++) sim.step()
+    expect(along(sim.level, sim.view())).toBeGreaterThan(9)
+  })
+  it('drops you off an open edge and puts you back at the last ladle', () => {
+    const sim = start(), c = sim.level.river!, p = c.samples[80]
+    sim.pot.setPosition({ x: p.x + Math.sin(p.h) * (p.w - 0.5), y: p.y - Math.cos(p.h) * (p.w - 0.5) })
+    ;(sim as unknown as { fix: { s: number } }).fix.s = 40
+    sim.pot.setLinearVelocity({ x: Math.sin(p.h) * 8, y: -Math.cos(p.h) * 8 })
+    for (let i = 0; i < 120 && !sim.falls; i++) sim.step()
+    expect(sim.falls).toBe(1)
+    expect(along(sim.level, sim.view())).toBeLessThan(10)
+  })
+  it('rescues a pot that gets squeezed through a bank', () => {
+    const sim = start(), p = sim.level.river!.samples[20]
+    sim.pot.setPosition({ x: p.x + p.w + 1, y: p.y })
+    for (let i = 0; i < 5; i++) sim.step()
+    const { x, y } = sim.view()
+    expect(Math.abs(locate(sim.level.river!, x, y).d)).toBeLessThan(1)
+    expect(sim.falls).toBe(0)
+  })
+  it('spins when only one side toots', () => {
+    const sim = start()
+    sim.setInput(0, { dir: Math.PI / 2, toot: true, mega: false })
+    for (let i = 0; i < 60; i++) sim.step()
+    expect(Math.abs(sim.view().a)).toBeGreaterThan(0.4)
+    expect(FLOAT_SEATS[4].length).toBe(4)
+  })
+  it('carries on from a snapshot when the host changes', () => {
+    const { sim } = paddle(1, 2, 20)
+    const was = along(sim.level, sim.view())
+    const b = makeSim(RIVER_BASE + 1, sim.view().beans, false)
+    b.restore(sim.view())
+    for (let i = 0; i < 30; i++) b.step()
+    expect(Math.abs(along(b.level, b.view()) - was)).toBeLessThan(4)
+  })
+})

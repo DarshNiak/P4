@@ -1,5 +1,6 @@
-import { RACE_BASE, getLevel, isRace } from '../sim/levels'
-import { type BeanInput, Sim, type View, idleInput } from '../sim/sim'
+import { RACE_BASE, RIVER_BASE, isRace, isRiver } from '../sim/levels'
+import { makeSim } from '../sim/river'
+import { type BeanInput, type Sim, type View, idleInput } from '../sim/sim'
 import { CFG } from '../sim/config'
 import { type Handoff, type HostMsg, MAX_PLAYERS, type Mode, type Player, type Results, VERSION, WIN_AT, cleanName, lerpView, packView, parseClient, toJson } from './protocol'
 import type { Transport } from './transport'
@@ -155,13 +156,15 @@ export class Host implements Game {
   setTeam(team: number): void { if (!this.playing) { this.me.team = team; this.sync() } }
   setMode(mode: Mode): void {
     if (mode === this.mode) return
+    if (this.mode === 'climb') this.climb = this.level
     this.mode = mode
     this.score = [0, 0]
     if (mode === 'race') {
       // Deal everyone out evenly; players can still swap.
-      this.climb = this.level
       this.seats.forEach((s, i) => { s.team = i % 2 })
-    } else if (isRace(this.level)) this.level = this.climb
+    }
+    if (mode === 'river') this.level = isRiver(this.level) ? this.level : RIVER_BASE
+    else if (isRace(this.level) || isRiver(this.level)) this.level = this.climb
     this.sync()
   }
   vote(): void { this.runs.forEach((q) => q.sim.voteRespawn(this.mySlot)) }
@@ -176,7 +179,7 @@ export class Host implements Game {
 
   /** A race needs somebody on each side. */
   get canStart(): boolean {
-    return this.mode === 'climb' || [0, 1].every((t) => this.seats.some((s) => s.online && s.team === t))
+    return this.mode !== 'race' || [0, 1].every((t) => this.seats.some((s) => s.online && s.team === t))
   }
 
   start(): void {
@@ -191,7 +194,7 @@ export class Host implements Game {
       // One player always flies two beans, even in an online room.
       const alone = beans.length === 1
       if (alone) beans.push({ slot: beans[0].slot, kind: (beans[0].kind + 1) % 4 })
-      return { team, sim: new Sim(getLevel(this.level)!, beans, alone) }
+      return { team, sim: makeSim(this.level, beans, alone) }
     }), this.mode === 'race' ? COUNTDOWN : 0)
   }
 
@@ -200,7 +203,7 @@ export class Host implements Game {
     const race = this.mode === 'race'
     const views = race && v.rival ? [v, v.rival] : [v]
     this.begin(views.map((q, i) => {
-      const sim = new Sim(getLevel(this.level)!, q.beans, new Set(q.beans.map((b) => b.slot)).size === 1)
+      const sim = makeSim(this.level, q.beans, new Set(q.beans.map((b) => b.slot)).size === 1)
       sim.restore(q)
       return { team: race ? (i ? 1 - this.me.team : this.me.team) : -1, sim }
     }), race && v.t < 0.05 ? COUNTDOWN : 0)

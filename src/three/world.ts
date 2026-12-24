@@ -5,12 +5,12 @@ import { LOOKS, type Theme, clay, glaze, grain, seeded, stripes, wall } from './
 
 const DEPTH = 2.4
 const BACK = -5.5
-const ball = new THREE.SphereGeometry(1, 24, 16)
+export const ball = new THREE.SphereGeometry(1, 24, 16)
 const V = (x: number, y: number) => new THREE.Vector2(x, y)
-const lathe = (pts: [number, number][], n = 32) => new THREE.LatheGeometry(pts.map(([x, y]) => V(x, y)), n)
-const box = (w: number, h: number, d: number, r = 0.15) => new RoundedBoxGeometry(w, h, d, 4, Math.min(r, w / 2.01, h / 2.01, d / 2.01))
+export const lathe = (pts: [number, number][], n = 32) => new THREE.LatheGeometry(pts.map(([x, y]) => V(x, y)), n)
+export const box = (w: number, h: number, d: number, r = 0.15) => new RoundedBoxGeometry(w, h, d, 4, Math.min(r, w / 2.01, h / 2.01, d / 2.01))
 
-function put(parent: THREE.Object3D, g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0, s: number | [number, number, number] = 1): THREE.Mesh {
+export function put(parent: THREE.Object3D, g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0, s: number | [number, number, number] = 1): THREE.Mesh {
   const o = new THREE.Mesh(g, m)
   o.position.set(x, y, z)
   if (typeof s === 'number') o.scale.setScalar(s); else o.scale.set(...s)
@@ -267,14 +267,7 @@ export class World {
   }
 
   private pepper(x: number, y: number): void {
-    const g = new THREE.Group()
-    const geo = lathe([[0, -0.75], [0.07, -0.62], [0.18, -0.3], [0.27, 0.05], [0.27, 0.22], [0.16, 0.33], [0, 0.34]], 24)
-    const p = geo.attributes.position as THREE.BufferAttribute
-    for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) + (p.getY(i) - 0.3) ** 2 * 0.42)
-    geo.computeVertexNormals()
-    put(g, geo, glaze('#ff3b30'))
-    put(g, lathe([[0, 0.4], [0.1, 0.38], [0.24, 0.24], [0.2, 0.2], [0, 0.3]], 12), clay('#58b04a'))
-    put(g, new THREE.CapsuleGeometry(0.045, 0.2, 4, 8), clay('#58b04a'), 0.03, 0.5).rotation.z = -0.35
+    const g = pepperModel()
     g.position.set(x, y, 0)
     this.root.add(g)
     this.peppers.push(g)
@@ -420,6 +413,18 @@ export class World {
 const tmp = new THREE.Object3D()
 const GOLD = new THREE.Color('#ffc545'), STEEL = new THREE.Color('#b9c3d3')
 
+export function pepperModel(): THREE.Group {
+    const g = new THREE.Group()
+    const geo = lathe([[0, -0.75], [0.07, -0.62], [0.18, -0.3], [0.27, 0.05], [0.27, 0.22], [0.16, 0.33], [0, 0.34]], 24)
+    const p = geo.attributes.position as THREE.BufferAttribute
+    for (let i = 0; i < p.count; i++) p.setX(i, p.getX(i) + (p.getY(i) - 0.3) ** 2 * 0.42)
+    geo.computeVertexNormals()
+    put(g, geo, glaze('#ff3b30'))
+    put(g, lathe([[0, 0.4], [0.1, 0.38], [0.24, 0.24], [0.2, 0.2], [0, 0.3]], 12), clay('#58b04a'))
+    put(g, new THREE.CapsuleGeometry(0.045, 0.2, 4, 8), clay('#58b04a'), 0.03, 0.5).rotation.z = -0.35
+    return g
+}
+
 /** A round copper pot whose soup keeps itself level, ripples and slops. */
 export class Pot {
   readonly root = new THREE.Group()
@@ -434,8 +439,12 @@ export class Pot {
 
   tint(color: string): void { this.copper.color.set(color) }
 
+  /** Climbs lean the pot towards the camera; on the river it sits level. */
+  lean(on: boolean): void { this.body.rotation.x = on ? 0.34 : 0 }
+
+  private body = new THREE.Group()
   constructor() {
-    const body = new THREE.Group()
+    const body = this.body
     // Leaning the pot towards the camera shows off the soup without touching the physics.
     body.rotation.x = 0.34
     const rim = clay('#ffcf70', { rough: 0.22, metal: 0.8 })

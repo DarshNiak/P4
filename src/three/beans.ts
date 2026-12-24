@@ -176,7 +176,7 @@ const RED = new THREE.Color('#ff5a3c')
 
 const hatCache = new Map<number, THREE.Group>()
 export function makeHat(id: number): THREE.Object3D | null {
-  if (id < 1 || id > 7) return null
+  if (id < 1 || id > 8) return null
   if (!hatCache.has(id)) hatCache.set(id, buildHat(id))
   return hatCache.get(id)!.clone()
 }
@@ -232,6 +232,10 @@ function buildHat(id: number): THREE.Group {
       const a = (i / 9) * Math.PI * 2 + row * 0.3, e = 0.4 + row * 0.45
       g.add(mesh(ball, clay('#4e5666'), Math.cos(a) * Math.cos(e) * 0.265, Math.sin(e) * 0.265, Math.sin(a) * Math.cos(e) * 0.265, 0.02))
     }
+  } else if (id === 8) {
+    g.add(mesh(new THREE.TorusGeometry(0.2, 0.09, 14, 32).rotateX(Math.PI / 2), clay('#e3a45c'), 0, 0.08))
+    g.add(mesh(new THREE.TorusGeometry(0.2, 0.093, 14, 32).rotateX(Math.PI / 2), glaze('#ff8fb4'), 0, 0.1, 0, [1, 0.9, 1]))
+    for (let i = 0; i < 12; i++) { const a = i * 2.4; g.add(mesh(ball, glaze(['#fff4dc', '#ffd166', '#6cc5a1'][i % 3]), Math.cos(a) * 0.21, 0.19, Math.sin(a) * 0.21, 0.018)) }
   } else if (id === 7) {
     // The Golden Gherkin: a knobbly pickle on a little plinth.
     const gold = clay('#ffc23a', { rough: 0.2, metal: 0.85 })

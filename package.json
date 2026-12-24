@@ -12,6 +12,7 @@
     "e2e": "node e2e/online.mjs",
     "e2e:launch": "node e2e/launch.mjs",
     "e2e:first": "node e2e/first.mjs",
+    "e2e:river": "node e2e/river.mjs",
     "e2e:race": "node e2e/race.mjs"
   },
   "dependencies": {
