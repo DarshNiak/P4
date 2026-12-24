@@ -15,6 +15,8 @@ export interface View {
   beans: BeanView[]
   peppers: number; checkpoint: number; falls: number; boost: number
   votes: number; voters: number; hits: number; done: boolean
+  /** In a race, the other team's pot. */
+  rival?: View
 }
 export interface Stats { slot: number; kind: number; tootTime: number; megas: number }
 

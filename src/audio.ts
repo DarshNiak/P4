@@ -102,6 +102,12 @@ export class Audio {
 /** A soft, doughy landing. */
   clang(power: number): void { this.tone(190, 62, 0.2, 0.42 * power); this.tone(420, 240, 0.09, 0.1 * power, 'triangle'); this.hiss(500, 0.1, 0.12 * power) }
   tap(): void { this.tone(420, 560, 0.06, 0.14, 'triangle') }
+  count(go: boolean): void { const f = go ? 880 : 440; this.tone(f, f, go ? 0.5 : 0.18, 0.25, 'triangle') }
+  /** A deflating little sigh for the runners-up. */
+  aww(): void {
+    const t = this.ctx?.currentTime ?? 0
+    ;[392, 349, 311].forEach((f, i) => this.tone(f, f * 0.93, 0.4, 0.2, 'triangle', t + i * 0.24))
+  }
   win(): void {
     const t = this.ctx?.currentTime ?? 0
     ;[392, 523, 440, 659, 784].forEach((f, i) => this.tone(f, f, 0.35, 0.25, 'triangle', t + i * 0.13))

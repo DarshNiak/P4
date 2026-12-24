@@ -10,9 +10,11 @@ export const HATS = [
   { name: 'Egg cosy', how: 'Finish The Fridge' },
   { name: 'Colander', how: 'Finish a Daily Pot' },
   { name: 'Weathercock', how: 'Finish Above the Roof' },
+  { name: 'Golden Gherkin', how: 'Win a Pot Race match' },
 ] as const
 
-export function earned(level: Level, r: Results): number[] {
+export function earned(level: Level, r: Results, team = 0): number[] {
+  if (r.race) return r.race.over && !r.race.forfeit && r.race.winner === team ? [7] : []
   const got = [1]
   if (r.falls === 0) got.push(2)
   if (r.peppers === level.peppers.length) got.push(3)

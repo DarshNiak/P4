@@ -4,7 +4,7 @@ import { Input } from './input'
 import { Client } from './net/client'
 import type { Game, GameEvents } from './net/game'
 import { Host } from './net/host'
-import type { Results } from './net/protocol'
+import { type Results, TEAMS } from './net/protocol'
 import { type Transport, cleanCode, newCode, openRoom } from './net/transport'
 import { HATS, earned } from './hats'
 import { BEANS, EMOTES, type GameRenderer, type Quality, Renderer, drawBean, drawHat } from './render'
@@ -109,6 +109,7 @@ let attempt = 0
 const solo = () => game instanceof Host && game.solo
 /** Players who skipped the name box go by their bean's name, so awards still make sense. */
 const nameOf = (p: { name: string; kind: number }) => p.name === 'Bean' ? BEANS[p.kind & 3].name : p.name
+const teamOf = (g: Game, slot = g.mySlot) => g.players.find((p) => p.slot === slot)?.team ?? 0
 const levelOf = (g: Game) => getLevel(g.level)!
 const clearHash = () => history.replaceState(null, '', location.pathname + location.search)
 const wantedLevel = (): number => Math.max(0, LEVELS.findIndex((l) => !save.best[l.id]))
@@ -216,6 +217,7 @@ function howTo(): void {
       p('Mega:', 'hold the button for a second, then let go for one big blast.'),
       p('Solo', 'gives you two beans. One thumb moves both; two thumbs drive one each.'),
       p('Peppers', 'fill everyone’s gas and add power. Ladles save your place.'),
+      p('Pot Race:', 'in a room, split into two teams and race to the top. The see-through pot is the other team. Best of three wins.'),
       p('↺', 'returns the pot to the last ladle. With friends, most of you must press it.')),
     el('div', { class: 'card fine' }, el('p', {}, 'Keyboard: arrows or WASD to fly, Shift for mega, 1–4 to call out.')),
     btn('Got it', () => home()),
@@ -291,23 +293,38 @@ function lobby(): void {
   const taken = new Set(g.players.filter((p) => p.slot !== g.mySlot).map((p) => p.kind))
   const waiting = g.players.filter((p) => p.online && !p.ready)
   const level = levelOf(g)
+  const racing = g.mode === 'race'
+  const row = (p: Game['players'][number]) => el('li', {},
+    el('span', {}, `${nameOf(p)}${p.slot === g.mySlot ? ' (you)' : ''}`),
+    el('span', {}, !p.online ? 'Reconnecting…' : p.host ? 'Host' : p.ready ? 'Ready' : 'Not ready'))
+  const list = racing
+    ? el('div', { class: 'teams' }, ...TEAMS.map((name, t) => el('div', { class: `team t${t}` }, el('b', {}, name),
+      el('ul', { class: 'players' }, ...g.players.filter((p) => p.team === t).map(row)),
+      ...(me && me.team !== t ? [btn('Join', () => g.setTeam(t), 'small')] : []))))
+    : el('ul', { class: 'players' }, ...g.players.map(row))
   const items: Kid[] = [
     el('div', { class: 'card' }, el('div', { class: 'code' }, code), ...(qrImg && g.isHost ? [qrImg] : [])),
     share,
     el('div', { class: 'card' },
-      el('ul', { class: 'players' }, ...g.players.map((p) => el('li', {},
-        el('span', {}, `${nameOf(p)}${p.slot === g.mySlot ? ' (you)' : ''}`),
-        el('span', {}, !p.online ? 'Reconnecting…' : p.host ? 'Host' : p.ready ? 'Ready' : 'Not ready')))),
+      list,
       beanPicker(me?.kind ?? 0, taken, save.hat, (k) => { save.kind = k; persist(); g.setLook(k, save.hat) }),
       ...(save.hats.length ? [hatPicker((h) => { save.hat = h; persist(); g.setLook(me?.kind ?? save.kind, h) })] : [])),
   ]
   if (g instanceof Host) {
+    const tab = (label: string, mode: 'climb' | 'race') => {
+      const b = btn(label, () => g.setMode(mode), g.mode === mode ? 'gold' : 'alt')
+      b.setAttribute('aria-pressed', String(g.mode === mode))
+      return b
+    }
     items.push(
-      btn(`Level: ${level.name}`, () => g.setLevel(isDaily(g.level) ? 0 : g.level + 1 < LEVELS.length ? g.level + 1 : today()), 'alt'),
-      btn(waiting.length ? `Waiting for ${nameOf(waiting[0])}` : g.players.length > 1 ? 'Start' : 'Start alone', () => g.start(), '', waiting.length > 0))
+      el('div', { class: 'row' }, tab('Climb together', 'climb'), tab('Pot Race', 'race')),
+      racing ? el('p', { class: 'lede' }, 'Best of three. A new course every round.')
+        : btn(`Level: ${level.name}`, () => g.setLevel(isDaily(g.level) ? 0 : g.level + 1 < LEVELS.length ? g.level + 1 : today()), 'alt'),
+      racing && !waiting.length ? btn(g.canStart ? 'Start race' : 'Each team needs a player', () => g.start(), '', !g.canStart)
+        : btn(waiting.length ? `Waiting for ${nameOf(waiting[0])}` : g.players.length > 1 ? 'Start' : 'Start alone', () => g.start(), '', waiting.length > 0))
   } else {
     items.push(
-      el('p', { class: 'lede' }, g.playing ? 'They are mid-climb. You join on the next one.' : `Next: ${level.name}`),
+      el('p', { class: 'lede' }, g.playing ? 'They are mid-climb. You join on the next one.' : racing ? 'Next: Pot Race, best of three' : `Next: ${level.name}`),
       btn(ready ? 'Not ready' : 'Ready!', () => { ready = !ready; g.setReady(ready) }, ready ? 'alt' : ''))
   }
   items.push(btn('Leave', goHome, 'ghost'))
@@ -320,7 +337,31 @@ const AWARDS: [string, (s: Results['stats'][number]) => number][] = [
   ['Mega mouthful', (s) => s.megas],
 ]
 
+function raceScreen(): void {
+  const g = game!, r = results!, x = r.race!
+  const mine = teamOf(g), won = x.winner === mine
+  const cv = el('canvas', { width: 200, height: 180, class: 'trophy' })
+  if (x.over && portraits) portraits.trophy(cv)
+  else if (x.over) { const c = cv.getContext('2d')!; c.translate(100, 248); drawHat(c, 7, 0, 110) }
+  const items: Kid[] = [
+    el('h2', {}, x.forfeit ? 'The other pot went home!' : x.over ? `${TEAMS[x.winner]} wins the match!` : `${TEAMS[x.winner]} wins the round!`),
+    ...(x.over && !x.forfeit ? [el('div', { class: 'card prize' }, cv, el('p', {}, won ? 'The Golden Gherkin is yours. Hold it high.' : 'So close. The Golden Gherkin smelled funny anyway.'),
+      ...(newHats.length ? [el('p', {}, el('b', {}, 'New hat! '), 'Golden Gherkin')] : []))] : []),
+    el('div', { class: 'card' }, el('div', { class: 'score' }, ...TEAMS.flatMap((name, t) => [
+      el('div', { class: `t${t}` }, el('b', {}, String(x.score[t])), name)])),
+    el('ul', { class: 'results' }, el('li', {}, el('span', {}, 'Winning time'), el('span', {}, time(r.time))))),
+  ]
+  if (g instanceof Host) {
+    if (!x.forfeit) items.push(btn(x.over ? 'Rematch' : 'Next round', () => { if (g.canStart) g.start(); else backToLobby(g) }))
+    items.push(btn('Back to lobby', () => backToLobby(g), 'alt'))
+  } else items.push(el('p', { class: 'lede' }, x.over ? 'The host can start a rematch.' : 'Next round is up to the host.'))
+  items.push(btn('Leave', goHome, 'ghost'))
+  show(...items)
+}
+function backToLobby(g: Host): void { results = null; last = null; g.toLobby() }
+
 function resultScreen(): void {
+  if (results!.race) return raceScreen()
   const g = game!, r = results!, l = levelOf(g)
   const line = (a: string, b: string) => el('li', {}, el('span', {}, a), el('span', {}, b))
   const who = (s: Results['stats'][number]) => solo() ? BEANS[s.kind & 3].name : nameOf(g.players.find((p) => p.slot === s.slot) ?? { name: 'Bean', kind: s.kind })
@@ -337,7 +378,7 @@ function resultScreen(): void {
   if (g instanceof Host) {
     if (!isDaily(g.level) && g.level + 1 < LEVELS.length) items.push(btn(`Next: ${LEVELS[g.level + 1].name}`, () => { g.level++; g.start() }))
     items.push(btn('Climb again', () => g.start(), 'alt'))
-    if (!g.solo) items.push(btn('Back to lobby', () => { results = null; last = null; g.toLobby() }, 'alt'))
+    if (!g.solo) items.push(btn('Back to lobby', () => backToLobby(g), 'alt'))
   } else items.push(el('p', { class: 'lede' }, 'The host picks what is next.'))
   items.push(btn(solo() ? 'Home' : 'Leave', goHome, 'ghost'))
   show(...items)
@@ -359,7 +400,14 @@ function closeMenu(): void {
 
 // ---------- game events ----------
 const events: GameEvents = {
-  lobby() { if (game && !game.playing && !results && !menuOpen) lobby() },
+  lobby() {
+    if (!game || game.playing || menuOpen) return
+    // Going back to the lobby clears everyone's Ready; any other update leaves the results up.
+    const g = game
+    if (results && (g.isHost || g.players.find((p) => p.slot === g.mySlot)?.ready)) return
+    if (results) { results = null; last = null; ready = false }
+    lobby()
+  },
   start(level) {
     results = null
     last = null
@@ -380,11 +428,11 @@ const events: GameEvents = {
     input.enabled = false
     hud.hidden = true
     audio.toots(null)
-    audio.win()
+    if (!r.race || r.race.winner === teamOf(game!)) audio.win(); else audio.aww()
     keepAwake(false)
     const l = levelOf(game!), id = l.id
-    if (!save.best[id] || r.time < save.best[id]) save.best[id] = r.time
-    newHats = earned(l, r).filter((h) => !save.hats.includes(h))
+    if (!r.race && (!save.best[id] || r.time < save.best[id])) save.best[id] = r.time
+    newHats = earned(l, r, teamOf(game!)).filter((h) => !save.hats.includes(h))
     save.hats.push(...newHats)
     persist()
     resultScreen()
@@ -467,6 +515,7 @@ $('menuBtn').onclick = () => { audio.tap(); if (menuOpen) closeMenu(); else paus
 $('voteBtn').onclick = () => { audio.tap(); game?.vote() }
 $('emoteBtn').onclick = () => { emoteBox.hidden = !emoteBox.hidden }
 EMOTES.forEach((t, e) => emoteBox.append(el('button', { onclick: () => callOut(e) }, t)))
+const raceEl = $('race'), countEl = $('count'), pin2 = $('progress').lastElementChild as HTMLElement
 const heightEl = $('height'), clockEl = $('clock'), netEl = $('net'), pin = $('progress').firstElementChild as HTMLElement
 const setText = (n: HTMLElement, t: string) => { if (n.textContent !== t) n.textContent = t }
 
@@ -476,6 +525,20 @@ function drawHud(g: Game, v: View): void {
   setText(clockEl, time(v.t))
   setText(netEl, g.isHost ? (solo() ? '' : 'Host') : g.ping ? `${g.ping} ms` : '')
   pin.style.bottom = `${Math.min(100, Math.max(0, (v.y / l.exit) * 100))}%`
+  const q = v.rival
+  raceEl.hidden = pin2.hidden = !q
+  if (q) {
+    const mine = teamOf(g), gap = Math.round(v.y - q.y)
+    pin.className = `t${mine}`
+    pin2.className = `t${1 - mine}`
+    pin2.style.bottom = `${Math.min(100, Math.max(0, (q.y / l.exit) * 100))}%`
+    setText(raceEl, `${TEAMS[0]} ${g.score[0]} – ${g.score[1]} ${TEAMS[1]} · ${gap > 0 ? `${gap} m up` : gap < 0 ? `${-gap} m down` : 'level'}`)
+  } else pin.className = ''
+  const n = g.wait > 0 ? String(Math.ceil(g.wait)) : q && v.t < 0.8 ? 'Toot!' : ''
+  if (countEl.textContent !== n) {
+    countEl.textContent = n
+    if (n) audio.count(n === 'Toot!')
+  }
   let msg = ''
   if (performance.now() < flash.until) msg = flash.text
   else if (g.paused && !menuOpen) msg = g.isHost ? '' : 'Paused: the host stepped away'
@@ -520,7 +583,7 @@ function frame(now: number): void {
       if (jolt > 4.5 && jolt < 40) { audio.clang(Math.min(1, jolt / 12)); renderer.bump(jolt / 40); renderer.land(Math.min(1.2, jolt / 11)) }
       speed = s
     }
-    renderer.draw(levelOf(g), v, dt, g.mySlot, new Map(g.players.map((p) => [p.slot, { name: nameOf(p), hat: p.hat }])))
+    renderer.draw(levelOf(g), v, dt, g.mySlot, new Map(g.players.map((p) => [p.slot, { name: nameOf(p), hat: p.hat, team: g.mode === 'race' ? p.team : 0 }])))
     audio.toots(running ? v : null)
     audio.music(running ? v.y / levelOf(g).exit : null)
     if (g.playing) drawHud(g, v)

@@ -1,7 +1,7 @@
 import { getLevel } from '../sim/levels'
 import { type BeanInput, type View, idleInput } from '../sim/sim'
 import type { Game, GameEvents } from './game'
-import { type ClientMsg, type HostMsg, type Player, SnapBuffer, VERSION, toJson, unpackView } from './protocol'
+import { type ClientMsg, type HostMsg, type Mode, type Player, SnapBuffer, VERSION, toJson, unpackView } from './protocol'
 import type { Transport } from './transport'
 
 const JOIN_TIMEOUT = 15_000
@@ -16,6 +16,9 @@ export class Client implements Game {
   playing = false
   paused = false
   ping = 0
+  mode: Mode = 'climb'
+  score = [0, 0]
+  wait = 0
   private host: string | null = null
   /** While a takeover is under way, the only device allowed to become our host. */
   private heir: string | null = null
@@ -59,7 +62,7 @@ export class Client implements Game {
     if (next.slot === this.mySlot) {
       const view = this.playing ? this.buffer.latest() : null
       this.stop()
-      this.ev.promote({ mySlot: this.mySlot, players: this.players, level: this.level, round: this.round, epoch: this.epoch, view })
+      this.ev.promote({ mySlot: this.mySlot, players: this.players, level: this.level, round: this.round, epoch: this.epoch, mode: this.mode, score: this.score, view })
       return
     }
     this.heir = next.peer
@@ -89,7 +92,9 @@ export class Client implements Game {
       this.heir = null
       this.epoch = Number(m.epoch) || 0
       clearTimeout(this.timer)
-      this.players = m.players.map((p) => ({ ...p, name: String(p.name).slice(0, 12), kind: Number(p.kind) & 3, hat: Number(p.hat) & 7, peer: String(p.peer) }))
+      this.players = m.players.map((p) => ({ ...p, name: String(p.name).slice(0, 12), kind: Number(p.kind) & 3, hat: Number(p.hat) & 7, peer: String(p.peer), team: Number(p.team) & 1 }))
+      this.mode = m.mode === 'race' ? 'race' : 'climb'
+      this.score = [0, 1].map((i) => Number(m.score?.[i]) || 0)
       this.level = m.level
       this.mySlot = m.you
       this.playing = m.playing
@@ -102,6 +107,7 @@ export class Client implements Game {
         if (!getLevel(m.level)) return
         this.level = m.level
         this.round = m.round
+        this.wait = Math.min(5, Number(m.wait) || 0)
         this.buffer = new SnapBuffer()
         this.playing = true
         this.paused = false
@@ -109,11 +115,17 @@ export class Client implements Game {
         break
       case 'snap': {
         const v = m.r === this.round ? unpackView(m.v) : null
+        const rival = v && m.g ? unpackView(m.g) : null
+        if (v && rival) v.rival = rival
         if (v) this.buffer.push(m.n, v, performance.now() / 1000)
         break
       }
       case 'pause': this.paused = !!m.on; this.ev.pause(this.paused); break
-      case 'end': this.playing = false; this.ev.end(m.results); break
+      case 'end':
+        this.playing = false
+        if (m.results.race) this.score = m.results.race.score
+        this.ev.end(m.results)
+        break
       case 'emote': this.ev.emote(m.slot, m.e & 3); break
       case 'pong': this.ping = Math.round(performance.now() - m.at); break
       case 'bye': this.gone(from); break
@@ -122,11 +134,13 @@ export class Client implements Game {
 
   setReady(on: boolean): void { this.send({ k: 'ready', on }) }
   setLook(kind: number, hat: number): void { this.me.kind = kind; this.me.hat = hat; this.send({ k: 'look', kind, hat }) }
+  setTeam(team: number): void { this.send({ k: 'team', team }) }
   vote(): void { this.send({ k: 'vote' }) }
   emote(e: number): void { this.send({ k: 'emote', e }) }
 
   frame(dt: number, inputs: BeanInput[]): View | null {
     const i = inputs[0]
+    if (!this.paused) this.wait = Math.max(0, this.wait - dt)
     this.sinceSend += dt
     const pressed = i.toot !== this.last.toot || i.mega !== this.last.mega
     if (this.playing && (pressed || this.sinceSend > 1 / 30)) {
@@ -136,6 +150,7 @@ export class Client implements Game {
     }
     const v = this.buffer.sample(performance.now() / 1000)
     if (!v) return null
+    if (this.wait > 0) return v
     // Show our own bean reacting at once instead of a round trip later.
     return {
       ...v,

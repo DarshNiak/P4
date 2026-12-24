@@ -4,7 +4,7 @@ import stovetop from '../levels/stovetop.json'
 import fridge from '../levels/fridge.json'
 import chimney from '../levels/chimney.json'
 import roof from '../levels/roof.json'
-import { makeDaily } from './daily'
+import { makeDaily, makeRace } from './daily'
 
 /** Centre-based rectangle. Movers slide by (dx, dy) or spin (rad/s). */
 export interface Block {
@@ -30,15 +30,21 @@ export interface Level {
 
 export const LEVELS = [sink, drawer, stovetop, fridge, chimney, roof] as unknown as Level[]
 
-const dailies = new Map<number, Level>()
-/** Small numbers are the built-in climbs; a date such as 20261224 is that day's pot. */
+const made = new Map<number, Level>()
+/** Small numbers are the built-in climbs; a date such as 20261224 is that day's pot;
+ * numbers from RACE_BASE up are race courses. */
 export function getLevel(n: number): Level | null {
   if (LEVELS[n]) return LEVELS[n]
-  if (!isDaily(n)) return null
-  if (!dailies.has(n)) dailies.set(n, makeDaily(n))
-  return dailies.get(n)!
+  if (!isDaily(n) && !isRace(n)) return null
+  if (!made.has(n)) {
+    if (made.size > 8) made.clear()
+    made.set(n, isRace(n) ? makeRace(n) : makeDaily(n))
+  }
+  return made.get(n)!
 }
 export const isDaily = (n: number) => Number.isInteger(n) && n > 20260000 && n < 21000000
+export const RACE_BASE = 30_000_000
+export const isRace = (n: number) => Number.isInteger(n) && n >= RACE_BASE && n < RACE_BASE + 1_000_000
 export const today = (d = new Date()) => d.getUTCFullYear() * 10000 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate()
 
 /** Movers are pure functions of time, so they never need to be sent over the network. */

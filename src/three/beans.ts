@@ -61,7 +61,7 @@ export class Bean {
   private grin: THREE.Mesh
   private oh: THREE.Mesh
   private snore: THREE.Mesh
-  private skin: THREE.MeshPhysicalMaterial
+  readonly skin: THREE.MeshPhysicalMaterial
   private base: THREE.Color
   private hat: THREE.Object3D | null = null
   private hatId = -1
@@ -176,11 +176,22 @@ const RED = new THREE.Color('#ff5a3c')
 
 const hatCache = new Map<number, THREE.Group>()
 export function makeHat(id: number): THREE.Object3D | null {
-  if (id < 1 || id > 6) return null
+  if (id < 1 || id > 7) return null
   if (!hatCache.has(id)) hatCache.set(id, buildHat(id))
   return hatCache.get(id)!.clone()
 }
 const lathe = (pts: [number, number][], n = 28) => new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), n)
+
+function put7(g: THREE.Group, gold: THREE.Material): void {
+  g.add(mesh(lathe([[0, 0], [0.19, 0], [0.17, 0.06], [0.1, 0.08], [0, 0.08]]), glaze('#7a4a3a')))
+  const pickle = mesh(new THREE.CapsuleGeometry(0.115, 0.26, 8, 20), gold, 0, 0.32)
+  pickle.rotation.z = 0.16
+  for (let i = 0; i < 16; i++) {
+    const a = i * 2.4, y = -0.17 + (i / 15) * 0.34
+    pickle.add(mesh(ball, gold, Math.cos(a) * 0.112, y, Math.sin(a) * 0.112, 0.024))
+  }
+  g.add(pickle)
+}
 
 function buildHat(id: number): THREE.Group {
   const g = new THREE.Group()
@@ -221,6 +232,10 @@ function buildHat(id: number): THREE.Group {
       const a = (i / 9) * Math.PI * 2 + row * 0.3, e = 0.4 + row * 0.45
       g.add(mesh(ball, clay('#4e5666'), Math.cos(a) * Math.cos(e) * 0.265, Math.sin(e) * 0.265, Math.sin(a) * Math.cos(e) * 0.265, 0.02))
     }
+  } else if (id === 7) {
+    // The Golden Gherkin: a knobbly pickle on a little plinth.
+    const gold = clay('#ffc23a', { rough: 0.2, metal: 0.85 })
+    put7(g, gold)
   } else {
     const gold = clay('#ffb83d', { rough: 0.25, metal: 0.75 })
     g.add(mesh(cyl(0.015, 0.34), gold, 0, 0.15), mesh(cyl(0.014, 0.42).rotateZ(Math.PI / 2), gold, 0, 0.16))

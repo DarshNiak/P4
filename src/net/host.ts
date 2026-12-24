@@ -1,11 +1,15 @@
-import { getLevel } from '../sim/levels'
+import { RACE_BASE, getLevel, isRace } from '../sim/levels'
 import { type BeanInput, Sim, type View, idleInput } from '../sim/sim'
 import { CFG } from '../sim/config'
-import { type Handoff, type HostMsg, MAX_PLAYERS, type Player, type Results, VERSION, cleanName, lerpView, packView, parseClient, toJson } from './protocol'
+import { type Handoff, type HostMsg, MAX_PLAYERS, type Mode, type Player, type Results, VERSION, WIN_AT, cleanName, lerpView, packView, parseClient, toJson } from './protocol'
 import type { Transport } from './transport'
 import type { Game, GameEvents } from './game'
 
 const DROP_AFTER = 20_000
+const COUNTDOWN = 3
+
+/** One pot being simulated. A climb has one; a race has one per team. */
+interface Run { team: number; sim: Sim; prev: View; cur: View }
 
 interface Seat extends Omit<Player, 'peer'> { peer: string | null; pid: string; lastN: number; lostAt: number; budget: number }
 
@@ -18,10 +22,13 @@ export class Host implements Game {
   playing = false
   paused = false
   ping = 0
+  mode: Mode = 'climb'
+  score = [0, 0]
+  wait = 0
   private seats: Seat[] = []
-  private sim: Sim | null = null
-  private prev: View | null = null
-  private cur: View | null = null
+  private runs: Run[] = []
+  /** The climb to go back to after racing. */
+  private climb = 0
   private acc = 0
   private snapAcc = 0
   private n = 0
@@ -37,12 +44,14 @@ export class Host implements Game {
       this.level = from.level
       this.round = from.round
       this.epoch = from.epoch + 1
+      this.mode = from.mode
+      this.score = [...from.score]
       this.seats = from.players.map((p) => ({
         ...p, ...extra, host: p.slot === from.mySlot, ready: p.ready || p.slot === from.mySlot,
         peer: p.online && p.slot !== from.mySlot ? p.peer : null,
       }))
     } else {
-      this.seats.push({ slot: 0, name: cleanName(name), kind, hat, ready: true, online: true, host: true, peer: null, ...extra })
+      this.seats.push({ slot: 0, name: cleanName(name), kind, hat, ready: true, online: true, host: true, peer: null, team: 0, ...extra })
     }
     this.me = this.seats.find((s) => s.slot === this.mySlot)!
     this.publish()
@@ -54,7 +63,7 @@ export class Host implements Game {
       s.online = false
       s.peer = null
       s.lostAt = performance.now()
-      this.sim?.setInput(s.slot, idleInput())
+      this.setInput(s.slot, idleInput())
       this.sync()
     })
   }
@@ -68,14 +77,14 @@ export class Host implements Game {
   }
 
   private publish(): void {
-    this.players = this.seats.map(({ slot, name, kind, hat, ready, online, host, peer }) => (
-      { slot, name, kind, hat, ready, online, host, peer: (host ? this.net?.self : peer) ?? '' }))
+    this.players = this.seats.map(({ slot, name, kind, hat, ready, online, host, peer, team }) => (
+      { slot, name, kind, hat, ready, online, host, team, peer: (host ? this.net?.self : peer) ?? '' }))
   }
 
   private sync(): void {
     this.publish()
     for (const s of this.seats) {
-      if (s.peer) this.send({ k: 'lobby', players: this.players, level: this.level, you: s.slot, playing: this.playing, epoch: this.epoch }, s.peer)
+      if (s.peer) this.send({ k: 'lobby', players: this.players, level: this.level, you: s.slot, playing: this.playing, epoch: this.epoch, mode: this.mode, score: this.score }, s.peer)
     }
     this.ev.lobby()
   }
@@ -105,7 +114,7 @@ export class Host implements Game {
           const slot = [0, 1, 2, 3].find((i) => !this.seats.some((x) => x.slot === i))!
           s = {
             slot, name: m.name, kind: this.freeKind(m.kind), hat: m.hat, host: false, ready: false, online: true,
-            peer: from, pid: m.pid, lastN: -1, lostAt: 0, budget: 0,
+            peer: from, pid: m.pid, lastN: -1, lostAt: 0, budget: 0, team: this.smallerTeam(),
           }
           this.seats.push(s)
           this.seats.sort((a, b) => a.slot - b.slot)
@@ -114,7 +123,7 @@ export class Host implements Game {
       s.pid = m.pid
       this.sync()
       if (this.playing) {
-        this.send({ k: 'start', level: this.level, round: this.round }, from)
+        this.send({ k: 'start', level: this.level, round: this.round, wait: this.wait }, from)
         if (this.paused) this.send({ k: 'pause', on: true }, from)
       }
       return
@@ -122,13 +131,14 @@ export class Host implements Game {
     if (!s || --s.budget < 0) return
     switch (m.k) {
       case 'input':
-        if (m.n > s.lastN) { s.lastN = m.n; this.sim?.setInput(s.slot, { dir: m.dir, toot: m.toot, mega: m.mega }) }
+        if (m.n > s.lastN) { s.lastN = m.n; this.setInput(s.slot, { dir: m.dir, toot: m.toot, mega: m.mega }) }
         break
       case 'ready': s.ready = m.on; this.sync(); break
       case 'look':
         if (!this.playing) { s.kind = this.freeKind(m.kind, s); s.hat = m.hat; this.sync() }
         break
-      case 'vote': this.sim?.voteRespawn(s.slot); break
+      case 'team': if (!this.playing) { s.team = m.team; this.sync() } break
+      case 'vote': this.runs.forEach((q) => q.sim.voteRespawn(s.slot)); break
       case 'emote': this.showEmote(s.slot, m.e); break
       case 'ping': this.send({ k: 'pong', at: m.at }, from); break
     }
@@ -142,35 +152,86 @@ export class Host implements Game {
   setReady(): void {}
   setLook(kind: number, hat: number): void { this.me.kind = this.freeKind(kind, this.me); this.me.hat = hat; this.sync() }
   setLevel(level: number): void { this.level = level; this.sync() }
-  vote(): void { this.sim?.voteRespawn(this.mySlot) }
+  setTeam(team: number): void { if (!this.playing) { this.me.team = team; this.sync() } }
+  setMode(mode: Mode): void {
+    if (mode === this.mode) return
+    this.mode = mode
+    this.score = [0, 0]
+    if (mode === 'race') {
+      // Deal everyone out evenly; players can still swap.
+      this.climb = this.level
+      this.seats.forEach((s, i) => { s.team = i % 2 })
+    } else if (isRace(this.level)) this.level = this.climb
+    this.sync()
+  }
+  vote(): void { this.runs.forEach((q) => q.sim.voteRespawn(this.mySlot)) }
   emote(e: number): void { this.showEmote(this.mySlot, e) }
 
+  private setInput(slot: number, input: BeanInput): void { for (const q of this.runs) q.sim.setInput(slot, input) }
+
+  private smallerTeam(): number {
+    const n = [0, 1].map((t) => this.seats.filter((s) => s.team === t).length)
+    return n[1] < n[0] ? 1 : 0
+  }
+
+  /** A race needs somebody on each side. */
+  get canStart(): boolean {
+    return this.mode === 'climb' || [0, 1].every((t) => this.seats.some((s) => s.online && s.team === t))
+  }
+
   start(): void {
-    const seats = this.seats.filter((s) => s.online)
-    const beans = this.solo
-      ? [{ slot: this.mySlot, kind: this.me.kind }]
-      : seats.map((s) => ({ slot: s.slot, kind: s.kind }))
-    // One player always flies two beans, even in an online room.
-    if (beans.length === 1) beans.push({ slot: this.mySlot, kind: (beans[0].kind + 1) % 4 })
-    this.begin(new Sim(getLevel(this.level)!, beans, seats.length === 1))
+    if (!this.canStart) return
+    const crews = this.mode === 'race' ? [0, 1] : [-1]
+    if (this.mode === 'race') {
+      if (Math.max(...this.score) >= WIN_AT) this.score = [0, 0]
+      this.level = RACE_BASE + Math.floor(Math.random() * 1_000_000)
+    }
+    this.begin(crews.map((team) => {
+      const beans = this.seats.filter((s) => s.online && (team < 0 || s.team === team)).map((s) => ({ slot: s.slot, kind: s.kind }))
+      // One player always flies two beans, even in an online room.
+      const alone = beans.length === 1
+      if (alone) beans.push({ slot: beans[0].slot, kind: (beans[0].kind + 1) % 4 })
+      return { team, sim: new Sim(getLevel(this.level)!, beans, alone) }
+    }), this.mode === 'race' ? COUNTDOWN : 0)
   }
 
-  /** Pick up the climb exactly where the last snapshot left it. */
+  /** Pick up the climb or race exactly where the last snapshot left it. */
   resume(v: View): void {
-    const sim = new Sim(getLevel(this.level)!, v.beans, new Set(v.beans.map((b) => b.slot)).size === 1)
-    sim.restore(v)
-    this.begin(sim)
+    const race = this.mode === 'race'
+    const views = race && v.rival ? [v, v.rival] : [v]
+    this.begin(views.map((q, i) => {
+      const sim = new Sim(getLevel(this.level)!, q.beans, new Set(q.beans.map((b) => b.slot)).size === 1)
+      sim.restore(q)
+      return { team: race ? (i ? 1 - this.me.team : this.me.team) : -1, sim }
+    }), race && v.t < 0.05 ? COUNTDOWN : 0)
   }
 
-  private begin(sim: Sim): void {
-    this.sim = sim
-    this.prev = this.cur = this.sim.view()
+  private begin(crews: { team: number; sim: Sim }[], wait: number): void {
+    this.runs = crews.map(({ team, sim }) => ({ team, sim, prev: sim.view(), cur: sim.view() }))
     this.acc = this.snapAcc = 0
+    this.wait = wait
     this.playing = true
     this.paused = false
     this.round++
-    this.broadcast({ k: 'start', level: this.level, round: this.round })
+    this.broadcast({ k: 'start', level: this.level, round: this.round, wait })
+    // One picture to look at during the countdown.
+    this.sendSnaps()
     this.ev.start(this.level)
+  }
+
+  private runOf(team: number): Run { return this.runs.find((q) => q.team === team) ?? this.runs[0] }
+
+  /** Each player gets their own pot first and the rival second. */
+  private sendSnaps(): void {
+    const packed = this.runs.map((q) => packView(q.cur))
+    const n = this.n++
+    for (const s of this.seats) {
+      if (!s.peer) continue
+      const own = this.runs.indexOf(this.runOf(s.team))
+      const m: HostMsg = { k: 'snap', n, r: this.round, v: packed[own] }
+      if (packed.length > 1) m.g = packed[1 - own]
+      this.send(m, s.peer)
+    }
   }
 
   setPaused(on: boolean): void {
@@ -182,7 +243,8 @@ export class Host implements Game {
 
   toLobby(): void {
     this.playing = false
-    this.sim = null
+    this.runs = []
+    if (this.mode === 'race' && Math.max(...this.score) >= WIN_AT) this.score = [0, 0]
     for (const s of this.seats) if (s !== this.me) s.ready = false
     this.sync()
   }
@@ -190,34 +252,56 @@ export class Host implements Game {
   frame(dt: number, inputs: BeanInput[]): View | null {
     for (const s of this.seats) s.budget = Math.min(120, s.budget + dt * 90)
     this.expire()
-    const sim = this.sim
-    if (!sim || !this.playing || !this.prev || !this.cur) return this.cur
-    if (this.paused) return this.cur
-    const mine = sim.beans.filter((b) => b.slot === this.mySlot)
-    mine.forEach((b, i) => { b.input = inputs[Math.min(i, inputs.length - 1)] })
-
+    if (!this.runs.length) return null
+    if (!this.playing || this.paused) return this.look(1)
+    if (this.wait > 0) { this.wait = Math.max(0, this.wait - dt); return this.look(1) }
+    for (const { sim } of this.runs) {
+      sim.beans.filter((b) => b.slot === this.mySlot).forEach((b, i) => { b.input = inputs[Math.min(i, inputs.length - 1)] })
+    }
     this.acc += Math.min(dt, 0.1)
-    while (this.acc >= CFG.step) {
+    let done = false
+    while (this.acc >= CFG.step && !done) {
       this.acc -= CFG.step
-      sim.step()
-      this.prev = this.cur
-      this.cur = sim.view()
+      for (const q of this.runs) {
+        q.sim.step()
+        q.prev = q.cur
+        q.cur = q.sim.view()
+        done ||= q.sim.done
+      }
     }
     this.snapAcc += dt
-    if (this.snapAcc >= 0.05 || sim.done) {
+    if (this.snapAcc >= 0.05 || done) {
       this.snapAcc = 0
-      this.broadcast({ k: 'snap', n: this.n++, r: this.round, v: packView(this.cur) })
+      this.sendSnaps()
     }
-    if (sim.done) {
-      this.playing = false
-      const results: Results = {
-        time: sim.t, falls: sim.falls, hits: sim.hits, stats: sim.stats(),
-        peppers: this.cur.peppers.toString(2).replace(/0/g, '').length,
-      }
-      this.broadcast({ k: 'end', results })
-      this.ev.end(results)
+    if (done) {
+      // If both arrive in the same instant, the pot that is further through wins.
+      const first = [...this.runs].sort((a, b) => Number(b.sim.done) - Number(a.sim.done) || b.cur.y - a.cur.y)[0]
+      this.finish(first, false)
     }
-    return lerpView(this.prev, this.cur, this.acc / CFG.step)
+    return this.look(Math.min(1, this.acc / CFG.step))
+  }
+
+  private look(k: number): View {
+    const own = this.runOf(this.me.team), other = this.runs.find((q) => q !== own)
+    const v = lerpView(own.prev, own.cur, k)
+    return other ? { ...v, rival: lerpView(other.prev, other.cur, k) } : v
+  }
+
+  private finish(best: Run, forfeit: boolean): void {
+    this.playing = false
+    const { sim, cur } = best
+    const results: Results = {
+      time: sim.t, falls: sim.falls, hits: sim.hits, stats: this.runs.flatMap((q) => q.sim.stats()),
+      peppers: cur.peppers.toString(2).replace(/0/g, '').length,
+    }
+    if (this.mode === 'race') {
+      this.score = this.score.map((n, t) => n + (t === best.team ? 1 : 0))
+      results.race = { winner: best.team, score: this.score, over: forfeit || this.score[best.team] >= WIN_AT, forfeit }
+      if (forfeit) this.score = [0, 0]
+    }
+    this.broadcast({ k: 'end', results })
+    this.ev.end(results)
   }
 
   private expire(): void {
@@ -225,17 +309,19 @@ export class Host implements Game {
     const gone = this.seats.filter((s) => !s.online && now - s.lostAt > DROP_AFTER)
     if (!gone.length) return
     this.seats = this.seats.filter((s) => !gone.includes(s))
-    if (this.sim) {
-      const left = this.sim.beans.filter((b) => !gone.some((g) => g.slot === b.slot))
-      if (left.length === 1 && this.sim.beans.length > 1) this.sim.goSolo(left[0].slot, left[0].kind)
-      else if (left.length !== this.sim.beans.length && left.length) this.sim.setBeans(left)
+    for (const q of this.runs) {
+      const left = q.sim.beans.filter((b) => !gone.some((g) => g.slot === b.slot))
+      if (left.length === q.sim.beans.length) continue
+      if (left.length === 1) q.sim.goSolo(left[0].slot, left[0].kind)
+      else if (left.length) q.sim.setBeans(left)
+      else if (this.playing && this.mode === 'race') { this.finish(this.runs.find((o) => o !== q)!, true); break }
     }
     this.sync()
   }
 
   /** Test builds only: lets a browser test skip to an interesting height. */
   warp(x: number, y: number): void {
-    if (import.meta.env.VITE_TEST) this.sim?.pot.setTransform({ x, y }, 0)
+    if (import.meta.env.VITE_TEST) this.runOf(this.me.team).sim.pot.setTransform({ x, y }, 0)
   }
 
   leave(): void {

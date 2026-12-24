@@ -1,20 +1,24 @@
 import type { JsonValue } from '@trystero-p2p/core/types'
 import type { BeanInput, Stats, View } from '../sim/sim'
 
-export const VERSION = 2
-export const HAT_COUNT = 7
+export const VERSION = 3
+export const HAT_COUNT = 8
 export const MAX_PLAYERS = 4
 
-export interface Player { slot: number; name: string; kind: number; hat: number; ready: boolean; online: boolean; host: boolean; peer: string }
+export interface Player { slot: number; name: string; kind: number; hat: number; ready: boolean; online: boolean; host: boolean; peer: string; team: number }
+export type Mode = 'climb' | 'race'
+export const TEAMS = ['Blueberry', 'Raspberry'] as const
+/** Rounds needed to take the match. */
+export const WIN_AT = 2
 
 /** What a guest needs to carry on as host. */
-export interface Handoff { mySlot: number; players: Player[]; level: number; round: number; epoch: number; view: View | null }
-export interface Results { time: number; falls: number; peppers: number; hits: number; stats: Stats[] }
+export interface Handoff { mySlot: number; players: Player[]; level: number; round: number; epoch: number; mode: Mode; score: number[]; view: View | null }
+export interface Results { time: number; falls: number; peppers: number; hits: number; stats: Stats[]; race?: { winner: number; score: number[]; over: boolean; forfeit: boolean } }
 
 export type HostMsg =
-  | { k: 'lobby'; players: Player[]; level: number; you: number; playing: boolean; epoch: number }
-  | { k: 'start'; level: number; round: number }
-  | { k: 'snap'; n: number; r: number; v: number[] }
+  | { k: 'lobby'; players: Player[]; level: number; you: number; playing: boolean; epoch: number; mode: Mode; score: number[] }
+  | { k: 'start'; level: number; round: number; wait: number }
+  | { k: 'snap'; n: number; r: number; v: number[]; g?: number[] }
   | { k: 'pause'; on: boolean }
   | { k: 'end'; results: Results }
   | { k: 'emote'; slot: number; e: number }
@@ -28,6 +32,7 @@ export type ClientMsg =
   | { k: 'input'; n: number; dir: number; toot: boolean; mega: boolean }
   | { k: 'ready'; on: boolean }
   | { k: 'look'; kind: number; hat: number }
+  | { k: 'team'; team: number }
   | { k: 'vote' }
   | { k: 'emote'; e: number }
   | { k: 'ping'; at: number }
@@ -55,6 +60,7 @@ export function parseClient(raw: unknown): ClientMsg | null {
     case 'ready': return typeof m.on === 'boolean' ? { k: 'ready', on: m.on } : null
     case 'look': return int(m.kind, 0, 3) && int(m.hat, 0, HAT_COUNT - 1) ? { k: 'look', kind: m.kind, hat: m.hat } : null
     case 'emote': return int(m.e, 0, 3) ? { k: 'emote', e: m.e } : null
+    case 'team': return int(m.team, 0, 1) ? { k: 'team', team: m.team } : null
     case 'vote': return { k: 'vote' }
     case 'ping': return num(m.at, 0, 1e15) ? { k: 'ping', at: m.at } : null
     default: return null
@@ -89,7 +95,8 @@ const mix = (a: number, b: number, k: number) => a + (b - a) * k
 export function lerpView(a: View, b: View, k: number): View {
   // A jump this large is a respawn, not motion.
   if (Math.hypot(a.x - b.x, a.y - b.y) > 4) return b
-  return { ...b, t: mix(a.t, b.t, k), x: mix(a.x, b.x, k), y: mix(a.y, b.y, k), a: mix(a.a, b.a, k) }
+  const rival = b.rival && (a.rival ? lerpView(a.rival, b.rival, k) : b.rival)
+  return { ...b, rival, t: mix(a.t, b.t, k), x: mix(a.x, b.x, k), y: mix(a.y, b.y, k), a: mix(a.a, b.a, k) }
 }
 
 /**

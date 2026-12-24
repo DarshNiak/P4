@@ -429,7 +429,10 @@ export class Pot {
   private slosh = 0
   private sloshV = 0
   private amp = 0
-  private copper = new THREE.MeshPhysicalMaterial({ color: '#6f9bea', roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.1, emissive: '#ff5a26', emissiveIntensity: 0 })
+  materials: THREE.Material[] = []
+  readonly copper = new THREE.MeshPhysicalMaterial({ color: '#6f9bea', roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.1, emissive: '#ff5a26', emissiveIntensity: 0 })
+
+  tint(color: string): void { this.copper.color.set(color) }
 
   constructor() {
     const body = new THREE.Group()
@@ -454,6 +457,12 @@ export class Pot {
       this.bits.push(put(body, g, glaze(c), 0, 0, 0, i % 3 ? 0.075 : 1))
     }
     this.root.add(body)
+    this.materials = [this.copper, soupMat]
+  }
+
+  dispose(): void {
+    this.root.traverse((o) => { if (o instanceof THREE.Mesh && o.geometry !== ball) o.geometry.dispose() })
+    for (const m of this.materials) m.dispose()
   }
 
   update(dt: number, clock: number, ax: number, jolt: number, tilt: number, boost: boolean): void {

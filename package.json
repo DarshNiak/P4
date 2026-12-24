@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "e2e": "node e2e/online.mjs",
-    "e2e:launch": "node e2e/launch.mjs"
+    "e2e:launch": "node e2e/launch.mjs",
+    "e2e:race": "node e2e/race.mjs"
   },
   "dependencies": {
     "planck": "^1.4.2",

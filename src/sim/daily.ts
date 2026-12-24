@@ -14,18 +14,22 @@ function rng(seed: number): () => number {
  * Same date, same pot, on every device. Ledges stay within one tank of gas of each other,
  * and hazards sit beside the landing spot rather than on it.
  */
-export function makeDaily(day: number): Level {
-  const r = rng(day)
+export const makeDaily = (day: number) => build(day, 9, `daily-${day}`, 'Daily Pot', 'A new climb every day. Everyone gets the same one.')
+
+/** Race courses are short, and new every round so nobody has practised. */
+export const makeRace = (seed: number) => build(seed, 5, `race-${seed}`, 'Pot Race', 'First pot to the top wins the round!')
+
+function build(seed: number, rows: number, id: string, name: string, hint: string): Level {
+  const r = rng(seed)
   const between = (a: number, b: number) => Math.round((a + r() * (b - a)) * 10) / 10
   const pick = <T>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]
   const theme = pick(['sink', 'drawer', 'stove', 'fridge', 'chimney', 'roof'] as const)
   const level: Level = {
-    id: `daily-${day}`, name: 'Daily Pot', theme, hint: 'A new climb every day. Everyone gets the same one.',
+    id, name, theme, hint,
     start: [5, 1], exit: 0, blocks: [], movers: [], flames: [], steam: [], critters: [], checkpoints: [], peppers: [],
   }
   let y = 0
   let left = r() < 0.5
-  const rows = 9
   for (let i = 0; i < rows; i++) {
     y = Math.round((y + between(7, 8.4)) * 10) / 10
     const w = between(4.2, 4.9)

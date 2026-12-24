@@ -1,5 +1,5 @@
 import type { BeanInput, View } from '../sim/sim'
-import type { Handoff, Player, Results } from './protocol'
+import type { Handoff, Mode, Player, Results } from './protocol'
 
 export interface GameEvents {
   lobby(): void
@@ -23,6 +23,11 @@ export interface Game {
   readonly playing: boolean
   readonly paused: boolean
   readonly ping: number
+  readonly mode: Mode
+  readonly score: number[]
+  /** Seconds left before a race begins. */
+  readonly wait: number
+  setTeam(team: number): void
   setReady(on: boolean): void
   setLook(kind: number, hat: number): void
   vote(): void

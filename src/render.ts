@@ -18,7 +18,7 @@ const THEMES = {
   chimney: { back: '#6d3a31', shape: '#7e463a', deep: '#582c26', solid: '#9b8f86', edge: '#5b514c' },
   roof: { back: '#e79a6b', shape: '#f0b184', deep: '#d98459', solid: '#fdf1e4', edge: '#c9a9b4' },
 }
-export interface Person { name: string; hat: number }
+export interface Person { name: string; hat: number; team: number }
 export type Quality = 'auto' | 'high' | 'medium' | 'low'
 
 /** What the game needs from any renderer. The 3D one is the real thing; the flat one below is a safety net. */
@@ -123,6 +123,11 @@ export function drawHat(c: Ctx, hat: number, kind: number, r: number): void {
     shape('#aab3c2', () => { c.arc(0, 0, 0.72, Math.PI, 0); c.closePath() })
     c.fillStyle = '#5c6575'
     for (const [x, y] of [[-0.35, -0.2], [0, -0.2], [0.35, -0.2], [-0.18, -0.45], [0.18, -0.45]]) { c.beginPath(); c.arc(x, y, 0.07, 0, 7); c.fill() }
+  } else if (hat === 7) {
+    shape('#7a4a3a', () => c.rect(-0.35, -0.1, 0.7, 0.18))
+    shape('#f6b13d', () => c.ellipse(0, -0.7, 0.27, 0.55, 0.15, 0, 7))
+    c.fillStyle = '#c98a1f'
+    for (const [x, y] of [[-0.08, -1], [0.12, -0.8], [-0.1, -0.6], [0.08, -0.4]]) { c.beginPath(); c.arc(x, y, 0.05, 0, 7); c.fill() }
   } else {
     c.strokeStyle = INK; c.lineWidth = 0.12
     c.beginPath(); c.moveTo(0, 0.1); c.lineTo(0, -0.5); c.moveTo(-0.6, -0.25); c.lineTo(0.6, -0.25); c.stroke()
@@ -242,7 +247,22 @@ export class Renderer implements GameRenderer {
     c.globalAlpha = 1
     this.puffs = this.puffs.filter((p) => p.life > 0)
 
-    this.pot(v)
+    if (v.rival) {
+      const q = v.rival
+      c.globalAlpha = 0.4
+      this.pot(q, people.get(q.beans[0]?.slot)?.team ?? 1)
+      q.beans.forEach((b, i) => {
+        const [x, y] = this.seat(q, i)
+        c.save()
+        c.translate(x, y)
+        c.rotate(q.a)
+        c.scale(1, -1)
+        drawBean(c, b.kind, BEAN_R, b)
+        c.restore()
+      })
+      c.globalAlpha = 1
+    }
+    this.pot(v, people.get(mySlot)?.team ?? 0)
     v.beans.forEach((b, i) => {
       const [x, y] = this.seat(v, i)
       c.save()
@@ -519,7 +539,7 @@ export class Renderer implements GameRenderer {
     c.fillRect(0, level.exit - 0.05, 10, 0.14)
   }
 
-  private pot(v: View): void {
+  private pot(v: View, team: number): void {
     const c = this.c
     c.save()
     c.translate(v.x, v.y)
@@ -532,7 +552,7 @@ export class Renderer implements GameRenderer {
     c.strokeStyle = CREAM
     c.stroke()
     c.lineWidth = 0.12
-    c.strokeStyle = c.fillStyle = v.boost > 0 ? '#ef6a4c' : '#5a6fa8'
+    c.strokeStyle = c.fillStyle = v.boost > 0 ? '#ef6a4c' : team ? '#c9527f' : '#5a6fa8'
     c.fill()
     c.stroke()
     c.fillStyle = 'rgba(255,255,255,.22)'

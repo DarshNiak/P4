@@ -17,6 +17,8 @@ const TIERS = [
   { dpr: 1.5, shadow: 1024, bloom: false },
   { dpr: 2, shadow: 2048, bloom: true },
 ]
+/** Blueberry and Raspberry. */
+const TEAM_POTS = ['#6f9bea', '#f07aa6']
 const HAPPY = ['#ff7a59', '#ffd166', '#6cc5a1', '#7fb2f0', '#f28cb8']
 
 /** Bubbles are the same for everyone on a level, and never overlap a ledge. */
@@ -31,6 +33,25 @@ function bubbleSpots(level: Level): { x: number; y: number; r: number }[] {
   }
   return out
 }
+
+/** Turns finished models see-through without touching materials other models share. */
+function haunt(root: THREE.Object3D, own: Set<THREE.Material>): THREE.Material[] {
+  const copies = new Map<THREE.Material, THREE.Material>()
+  root.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return
+    o.castShadow = o.receiveShadow = false
+    const m = o.material as THREE.Material
+    let c = own.has(m) ? m : copies.get(m)
+    if (!c) { c = m.clone(); copies.set(m, c) }
+    c.transparent = true
+    c.opacity = Math.min(c.opacity, 0.42)
+    c.needsUpdate = true
+    o.material = c
+  })
+  return [...copies.values()]
+}
+
+interface Ghost { rig: THREE.Group; pot: Pot; beans: Bean[]; extra: THREE.Material[]; key: string; x: number; y: number; vx: number; vy: number }
 
 export class Renderer3D implements GameRenderer {
   reduced = false
@@ -51,6 +72,7 @@ export class Renderer3D implements GameRenderer {
   private crumbs = new Pool(new THREE.SphereGeometry(1, 10, 8), new THREE.MeshStandardMaterial({ roughness: 0.35 }), 160, false)
   private paper = new Pool(new THREE.BoxGeometry(1, 0.6, 0.12), new THREE.MeshStandardMaterial({ roughness: 0.6 }), 200, false)
   private rings = new Rings()
+  private ghost: Ghost | null = null
   private motes = new Motes()
   private bubbles = new Bubbles()
   private emotes: { slot: number; e: number; until: number }[] = []
@@ -195,11 +217,11 @@ export class Renderer3D implements GameRenderer {
     return [v.x + sx * c - sy * s, v.y + sx * s + sy * c]
   }
 
-  private puff(v: View, i: number, dir: number, power: number): void {
+  private puff(v: View, i: number, dir: number, power: number, z = -0.05): void {
     const [x, y] = this.seat(v, i), a = dir + Math.PI + (Math.random() - 0.5) * 0.55
     const sp = (3 + Math.random() * 3.5) * power, c = Math.cos(a), s = Math.sin(a)
     this.puffs.add({
-      x: x + c * 0.42, y: y + s * 0.42, z: -0.05 + (Math.random() - 0.5) * 0.3, vx: c * sp + this.vx * 0.35, vy: s * sp + this.vy * 0.35, vz: (Math.random() - 0.5) * 2,
+      x: x + c * 0.42, y: y + s * 0.42, z: z + (Math.random() - 0.5) * 0.3, vx: c * sp + this.vx * 0.35, vy: s * sp + this.vy * 0.35, vz: (Math.random() - 0.5) * 2,
       r: (0.09 + Math.random() * 0.08) * (0.7 + power * 0.4), life: 0.75 + Math.random() * 0.55,
     }, BEANS[v.beans[i].kind].puff)
   }
@@ -280,6 +302,9 @@ export class Renderer3D implements GameRenderer {
       if (b.toot && Math.random() < dt * 48) this.puff(v, i, b.dir, 1)
     })
 
+    this.pot.tint(TEAM_POTS[people.get(mySlot)?.team ?? 0])
+    this.haunting(v.rival ?? null, dt, people)
+
     // --- surroundings
     const viewH = 10.4 / this.cam.aspect
     this.ambience(level, v.t, dt, viewH)
@@ -317,6 +342,48 @@ export class Renderer3D implements GameRenderer {
     if (this.composer) this.composer.render(dt)
     else this.gl.render(this.scene, this.cam)
     this.last = v
+  }
+
+  /** The rival pot: same models, see-through, a step behind the action so it never hides yours. */
+  private haunting(v: View | null, dt: number, people: Map<number, Person>): void {
+    const key = v ? v.beans.map((b) => `${b.slot}.${b.kind}`).join() : ''
+    if (this.ghost && this.ghost.key !== key) {
+      const g = this.ghost
+      this.scene.remove(g.rig)
+      g.beans.forEach((b) => b.dispose())
+      g.extra.forEach((m) => m.dispose())
+      g.pot.dispose()
+      this.ghost = null
+    }
+    if (!v) return
+    const k = Math.min(1, dt * 14)
+    let g = this.ghost
+    const fresh = !g
+    if (!g) {
+      g = this.ghost = { rig: new THREE.Group(), pot: new Pot(), beans: v.beans.map((b) => new Bean(b.kind)), extra: [], key, x: v.x, y: v.y, vx: 0, vy: 0 }
+      g.pot.tint(TEAM_POTS[people.get(v.beans[0]?.slot)?.team ?? 1])
+      g.rig.add(g.pot.root, ...g.beans.map((b) => b.root))
+      this.scene.add(g.rig)
+    }
+    const jump = Math.hypot(v.x - g.x, v.y - g.y) > 3 || dt <= 0
+    const ax = jump ? 0 : (v.x - g.x) / dt - g.vx, ay = jump ? 0 : (v.y - g.y) / dt - g.vy
+    g.vx += ax * k
+    g.vy += ay * k
+    g.x = v.x
+    g.y = v.y
+    g.rig.position.set(v.x, v.y, -1.1)
+    g.rig.rotation.z = v.a
+    g.pot.update(dt, this.clock, ax * k, Math.hypot(ax, ay) * k, v.a, v.boost > 0)
+    v.beans.forEach((b, i) => {
+      const [sx, sy] = SEATS[v.beans.length][i]
+      g.beans[i].root.position.set(sx, sy, 0.34)
+      g.beans[i].update(dt, {
+        gas: b.gas, toot: b.toot, charge: b.charge, dir: b.dir, tilt: v.a, vx: g.vx, vy: g.vy,
+        asleep: false, clock: this.clock + 2 + i * 0.37, hat: people.get(b.slot)?.hat ?? 0,
+      })
+      if (b.toot && Math.random() < dt * 16) this.puff(v, i, b.dir, 0.7, -1.2)
+    })
+    if (fresh) g.extra = haunt(g.rig, new Set([...g.pot.materials, ...g.beans.map((b) => b.skin)]))
   }
 
   /** Steam vents, embers and frost near the camera. */
@@ -447,6 +514,8 @@ function cached(key: string, cv: HTMLCanvasElement, render: (c: HTMLCanvasElemen
 }
 export const beanPortrait = (cv: HTMLCanvasElement, kind: number, hat: number) => cached(`b${kind}.${hat}`, cv, (c) => drawBeanPortrait(c, kind, hat))
 export const hatPortrait = (cv: HTMLCanvasElement, hat: number) => cached(`h${hat}`, cv, (c) => drawHatPortrait(c, hat))
+
+export const trophy = (cv: HTMLCanvasElement) => cached('trophy', cv, (c) => { const h = makeHat(7); if (h) portrait(c, h, 0.68, 0.27) })
 
 function drawBeanPortrait(cv: HTMLCanvasElement, kind: number, hat: number): void {
   const b = new Bean(kind)
