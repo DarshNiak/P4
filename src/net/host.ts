@@ -244,7 +244,9 @@ export class Host implements Game {
   toLobby(): void {
     this.playing = false
     this.runs = []
-    if (this.mode === 'race' && Math.max(...this.score) >= WIN_AT) this.score = [0, 0]
+    this.paused = false
+    this.wait = 0
+    this.score = [0, 0]
     for (const s of this.seats) if (s !== this.me) s.ready = false
     this.sync()
   }

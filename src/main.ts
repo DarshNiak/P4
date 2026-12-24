@@ -9,21 +9,25 @@ import { type Transport, cleanCode, newCode, openRoom } from './net/transport'
 import { HATS, earned } from './hats'
 import { BEANS, EMOTES, type GameRenderer, type Quality, Renderer, drawBean, drawHat } from './render'
 import { CFG } from './sim/config'
-import { LEVELS, getLevel, isDaily, today } from './sim/levels'
+import { Practice, STEPS } from './practice'
+import { LEVELS, PRACTICE, getLevel, isDaily, today } from './sim/levels'
 import type { View } from './sim/sim'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const stage = $('stage'), screenEl = $('screen'), hud = $('hud'), note = $('note'), emoteBox = $('emotes')
 
 // ---------- saved settings ----------
-interface Save { name: string; kind: number; hat: number; hats: number[]; volume: number; toots: boolean; music: boolean; reduced: boolean; left: boolean; quality: Quality; best: Record<string, number> }
+interface Save { name: string; kind: number; hat: number; hats: number[]; volume: number; toots: number; music: number; learned: boolean; reduced: boolean; left: boolean; quality: Quality; best: Record<string, number> }
 const KEY = 'bean-voyage'
 const defaults: Save = {
-  name: '', kind: 0, hat: 0, hats: [], volume: 0.7, toots: true, music: true, left: false, quality: 'auto', best: {},
+  name: '', kind: 0, hat: 0, hats: [], volume: 0.7, toots: 1, music: 1, learned: false, left: false, quality: 'auto', best: {},
   reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
 }
 let save: Save = defaults
 try { save = { ...defaults, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') } } catch { /* private mode or bad data */ }
+// These were on/off switches before they were sliders.
+save.toots = Number(save.toots)
+save.music = Number(save.music)
 // Yesterday's pots are gone, so their times can go too.
 for (const id of Object.keys(save.best)) if (id.startsWith('daily-') && id !== `daily-${today()}`) delete save.best[id]
 if (!save.hats.includes(save.hat)) save.hat = 0
@@ -60,9 +64,7 @@ const callOut = (e: number) => { game?.emote(e); emoteBox.hidden = true }
 const input = new Input($('view'), $('megaBtn'), callOut)
 let quality: Quality = 'auto'
 const applySettings = () => {
-  audio.setVolume(save.volume)
-  audio.tootsOn = save.toots
-  audio.musicOn = save.music
+  audio.setLevels(save.volume, save.toots, save.music)
   renderer.reduced = save.reduced
   if (quality !== save.quality) renderer.setQuality(quality = save.quality)
   stage.classList.toggle('left', save.left)
@@ -96,7 +98,7 @@ const time = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).
 // ---------- state ----------
 let game: Game | null = null
 let code = ''
-let ready = false
+let practice: Practice | null = null
 let last: View | null = null
 let results: Results | null = null
 let menuOpen = false
@@ -181,6 +183,9 @@ function profile(): HTMLElement {
   return card
 }
 
+/** Someone who has never finished anything gets the practice flight offered first. */
+const newcomer = () => !save.learned && !Object.keys(save.best).length && !save.hats.length
+
 function home(message = ''): void {
   show()
   screenEl.className = 'home'
@@ -188,7 +193,7 @@ function home(message = ''): void {
     el('h1', {}, 'Bean', el('br'), 'Voyage'),
     el('p', { class: 'lede' }, 'One flying soup pot. Up to four gassy beans. Nobody can steer it alone.'),
     ...(message ? [el('div', { class: 'card' }, el('p', {}, message))] : []),
-    btn('Play solo', () => levelSelect()),
+    ...(newcomer() ? [btn('Learn to fly', () => startSolo(PRACTICE)), btn('Play solo', levelSelect, 'alt')] : [btn('Play solo', levelSelect)]),
     btn(save.best[`daily-${today()}`] ? `Daily Pot: ${time(save.best[`daily-${today()}`])}` : 'Daily Pot', () => startSolo(today()), 'gold'),
     el('div', { class: 'row' }, btn('Create room', createScreen, 'alt'), btn('Join room', () => joinScreen(), 'alt')),
     el('div', { class: 'row three' }, btn('Help', howTo, 'ghost'), btn('Hats', wardrobe, 'ghost'), btn('Settings', () => settings(home), 'ghost')),
@@ -220,24 +225,30 @@ function howTo(): void {
       p('Pot Race:', 'in a room, split into two teams and race to the top. The see-through pot is the other team. Best of three wins.'),
       p('↺', 'returns the pot to the last ladle. With friends, most of you must press it.')),
     el('div', { class: 'card fine' }, el('p', {}, 'Keyboard: arrows or WASD to fly, Shift for mega, 1–4 to call out.')),
+    btn('Practice flight', () => startSolo(PRACTICE), 'alt'),
     btn('Got it', () => home()),
   )
 }
 
 function settings(back: () => void): void {
-  const check = (label: string, k: 'toots' | 'music' | 'reduced' | 'left') => {
+  const check = (label: string, k: 'reduced' | 'left') => {
     const i = el('input', { type: 'checkbox', checked: save[k] })
     i.onchange = () => { save[k] = i.checked; persist(); applySettings() }
     return el('label', { class: 'set' }, label, i)
   }
   const gfx = el('select', {}, ...(['auto', 'high', 'medium', 'low'] as const).map((q) => el('option', { value: q, selected: save.quality === q }, q[0].toUpperCase() + q.slice(1))))
   gfx.onchange = () => { save.quality = gfx.value as Quality; persist(); applySettings() }
-  const vol = el('input', { type: 'range', min: '0', max: '1', step: '0.05', value: String(save.volume) })
-  vol.oninput = () => { save.volume = Number(vol.value); persist(); applySettings() }
+  // Letting go of a slider plays a sample, so nobody has to guess.
+  const slider = (label: string, k: 'volume' | 'toots' | 'music', sample: () => void) => {
+    const i = el('input', { type: 'range', min: '0', max: '1', step: '0.05', value: String(save[k]) })
+    i.oninput = () => { save[k] = Number(i.value); persist(); applySettings() }
+    i.onchange = sample
+    return el('label', { class: 'set' }, label, i)
+  }
   show(
     el('h2', {}, 'Settings'),
-    el('div', { class: 'card' }, el('label', { class: 'set' }, 'Volume', vol), check('Toot sounds', 'toots'),
-      check('Music', 'music'), check('Reduce motion', 'reduced'), check('Left-handed buttons', 'left')),
+    el('div', { class: 'card' }, slider('Volume', 'volume', () => audio.pepper()),
+      slider('Toots', 'toots', () => audio.mega()), slider('Music', 'music', () => audio.chord()), check('Reduce motion', 'reduced'), check('Left-handed buttons', 'left')),
     el('div', { class: 'card' }, el('label', { class: 'set' }, 'Graphics', gfx)),
     el('div', { class: 'card fine' }, el('p', {}, 'Bean Voyage is an original game. It uses open-source libraries: ',
       el('a', { href: './licenses.txt', target: '_blank', rel: 'noopener' }, 'licences'), '.')),
@@ -320,12 +331,12 @@ function lobby(): void {
       el('div', { class: 'row' }, tab('Climb together', 'climb'), tab('Pot Race', 'race')),
       racing ? el('p', { class: 'lede' }, 'Best of three. A new course every round.')
         : btn(`Level: ${level.name}`, () => g.setLevel(isDaily(g.level) ? 0 : g.level + 1 < LEVELS.length ? g.level + 1 : today()), 'alt'),
-      racing && !waiting.length ? btn(g.canStart ? 'Start race' : 'Each team needs a player', () => g.start(), '', !g.canStart)
-        : btn(waiting.length ? `Waiting for ${nameOf(waiting[0])}` : g.players.length > 1 ? 'Start' : 'Start alone', () => g.start(), '', waiting.length > 0))
+      racing && !waiting.length ? btn(g.canStart ? 'Start race' : 'Each team needs a player', () => g.start(), 'go', !g.canStart)
+        : btn(waiting.length ? `Waiting for ${nameOf(waiting[0])}` : g.players.length > 1 ? 'Start' : 'Start alone', () => g.start(), 'go', waiting.length > 0))
   } else {
     items.push(
       el('p', { class: 'lede' }, g.playing ? 'They are mid-climb. You join on the next one.' : racing ? 'Next: Pot Race, best of three' : `Next: ${level.name}`),
-      btn(ready ? 'Not ready' : 'Ready!', () => { ready = !ready; g.setReady(ready) }, ready ? 'alt' : ''))
+      btn(me?.ready ? 'Not ready' : 'Ready!', () => g.setReady(!me?.ready), me?.ready ? 'alt go' : 'go'))
   }
   items.push(btn('Leave', goHome, 'ghost'))
   show(...items)
@@ -358,7 +369,7 @@ function raceScreen(): void {
   items.push(btn('Leave', goHome, 'ghost'))
   show(...items)
 }
-function backToLobby(g: Host): void { results = null; last = null; g.toLobby() }
+function backToLobby(g: Host): void { results = null; menuOpen = false; g.toLobby() }
 
 function resultScreen(): void {
   if (results!.race) return raceScreen()
@@ -384,31 +395,50 @@ function resultScreen(): void {
   show(...items)
 }
 
+function learned(): void {
+  show(
+    el('h2', {}, 'You can fly!'),
+    el('div', { class: 'card' }, el('p', {}, el('b', {}, 'One more trick: '), 'two thumbs steer one bean each, left and right. Handy for tight corners.'),
+      el('p', {}, 'With friends, everybody steers one bean. Good luck with that.')),
+    btn(`First climb: ${LEVELS[0].name}`, () => { goHome(); startSolo(0) }),
+    btn('Play with friends', () => { goHome(); createScreen() }, 'alt'),
+    btn('Home', goHome, 'ghost'),
+  )
+}
+
 function pauseMenu(): void {
   const g = game!
   menuOpen = true
   input.reset()
   // Solo stops the clock; friends keep flying while you look at the menu.
   if (g instanceof Host && g.solo) g.setPaused(true)
-  show(el('h2', {}, 'Taking a breather'), btn('Keep climbing', closeMenu), btn('Settings', () => settings(pauseMenu), 'alt'), btn('Leave', goHome, 'ghost'))
+  show(el('h2', {}, 'Taking a breather'), btn('Keep climbing', closeMenu), 
+    ...(g instanceof Host ? [g.solo ? btn('Start over', () => g.start(), 'alt') : btn('Back to lobby', () => backToLobby(g), 'alt')] : []),
+    btn('Settings', () => settings(pauseMenu), 'alt'), btn('Leave', goHome, 'ghost'))
 }
 function closeMenu(): void {
   menuOpen = false
   show()
   if (game instanceof Host) game.setPaused(false)
+  if (game && !game.playing && !results) lobby()
 }
 
 // ---------- game events ----------
 const events: GameEvents = {
   lobby() {
-    if (!game || game.playing || menuOpen) return
+    if (!game || game.playing) return
     // Going back to the lobby clears everyone's Ready; any other update leaves the results up.
     const g = game
     if (results && (g.isHost || g.players.find((p) => p.slot === g.mySlot)?.ready)) return
-    if (results) { results = null; last = null; ready = false }
-    lobby()
+    results = last = null
+    // The host may have called the climb off while we were still flying.
+    if (!hud.hidden) { hud.hidden = true; input.enabled = false; audio.toots(null); keepAwake(false) }
+    if (!menuOpen) lobby()
   },
   start(level) {
+    practice = level === PRACTICE ? new Practice() : null
+    fingerEl.hidden = true
+    $('megaBtn').classList.remove('nudge')
     results = null
     last = null
     menuOpen = false
@@ -430,6 +460,7 @@ const events: GameEvents = {
     audio.toots(null)
     if (!r.race || r.race.winner === teamOf(game!)) audio.win(); else audio.aww()
     keepAwake(false)
+    if (practice) { save.learned = true; persist(); return learned() }
     const l = levelOf(game!), id = l.id
     if (!r.race && (!save.best[id] || r.time < save.best[id])) save.best[id] = r.time
     newHats = earned(l, r, teamOf(game!)).filter((h) => !save.hats.includes(h))
@@ -488,7 +519,6 @@ async function createRoom(): Promise<void> {
 async function joinRoom(c: string): Promise<void> {
   const mine = ++attempt
   code = c
-  ready = false
   connecting(`Looking for ${c}…`)
   try {
     const room = await openRoom(c)
@@ -515,6 +545,7 @@ $('menuBtn').onclick = () => { audio.tap(); if (menuOpen) closeMenu(); else paus
 $('voteBtn').onclick = () => { audio.tap(); game?.vote() }
 $('emoteBtn').onclick = () => { emoteBox.hidden = !emoteBox.hidden }
 EMOTES.forEach((t, e) => emoteBox.append(el('button', { onclick: () => callOut(e) }, t)))
+const fingerEl = $('finger')
 const raceEl = $('race'), countEl = $('count'), pin2 = $('progress').lastElementChild as HTMLElement
 const heightEl = $('height'), clockEl = $('clock'), netEl = $('net'), pin = $('progress').firstElementChild as HTMLElement
 const setText = (n: HTMLElement, t: string) => { if (n.textContent !== t) n.textContent = t }
@@ -541,7 +572,15 @@ function drawHud(g: Game, v: View): void {
   }
   let msg = ''
   if (performance.now() < flash.until) msg = flash.text
-  else if (g.paused && !menuOpen) msg = g.isHost ? '' : 'Paused: the host stepped away'
+  else if (practice) {
+    if (practice.update(v)) { audio.ladle(); navigator.vibrate?.(20) }
+    const s = practice.now
+    msg = `${practice.step + 1}/${STEPS.length}  ${s.text}`
+    // The ghost thumb steps aside as soon as a real one is down.
+    fingerEl.hidden = !['hold', 'left', 'right'].includes(s.show) || input.touches.length > 0
+    fingerEl.className = s.show
+    $('megaBtn').classList.toggle('nudge', s.show === 'mega')
+  } else if (g.paused && !menuOpen) msg = g.isHost ? '' : 'Paused: the host stepped away'
   else if (!v.beans.some((b) => b.slot === g.mySlot)) msg = 'Watching. You join on the next climb.'
   else if (v.votes) msg = `Back to the ladle? ${v.votes} of ${Math.floor(v.voters / 2) + 1} votes`
   else if (v.t < 7) msg = l.hint

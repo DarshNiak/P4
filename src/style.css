@@ -29,6 +29,15 @@ button:focus-visible, input:focus-visible { outline: 3px solid #1c6fb8; outline-
 #note:empty { display: none; }
 .bottom { position: absolute; left: 14px; right: 14px; bottom: max(16px, env(safe-area-inset-bottom)); display: flex; justify-content: space-between; align-items: flex-end; }
 #hud #megaBtn { height: 72px; width: 104px; border-radius: 36px; background: var(--red); font-size: 19px; }
+#hud #megaBtn.nudge { animation: nudge 1s ease-in-out infinite; }
+@keyframes nudge { 50% { transform: scale(1.12); box-shadow: 0 0 0 10px rgba(255, 244, 220, .45); } }
+/* A see-through thumb that acts out the move. */
+#finger { position: absolute; left: 50%; bottom: 25%; width: 58px; height: 58px; margin-left: -29px; }
+#finger i { display: block; width: 100%; height: 100%; border-radius: 50%; border: 5px solid var(--cream); background: rgba(217, 72, 47, .75); box-shadow: 0 0 0 12px rgba(255, 244, 220, .4), 0 6px 14px 10px rgba(44, 31, 43, .3); animation: press 1.8s ease-in-out infinite; }
+#finger.left i { animation-name: dragLeft; } #finger.right i { animation-name: dragRight; }
+@keyframes press { 0%, 100% { transform: scale(1.25); opacity: 0; } 25%, 80% { transform: scale(1); opacity: 1; } }
+@keyframes dragLeft { 0% { transform: scale(1.25); opacity: 0; } 25% { transform: none; opacity: 1; } 65%, 85% { transform: translate(-60px, -46px); opacity: 1; } 100% { transform: translate(-60px, -46px) scale(1.25); opacity: 0; } }
+@keyframes dragRight { 0% { transform: scale(1.25); opacity: 0; } 25% { transform: none; opacity: 1; } 65%, 85% { transform: translate(60px, -46px); opacity: 1; } 100% { transform: translate(60px, -46px) scale(1.25); opacity: 0; } }
 .left .bottom { flex-direction: row-reverse; }
 #emotes { position: absolute; bottom: 84px; left: 0; right: 0; display: flex; gap: 6px; }
 #hud #emotes button { flex: 1; min-width: 0; font-size: 14px; }
@@ -48,6 +57,9 @@ h2 { margin: 0; color: var(--cream); font-size: 32px; font-weight: 900; line-hei
 .card p { margin: 0 0 8px; line-height: 1.4; }
 .card p:last-child { margin: 0; }
 .big { display: block; width: 100%; min-height: 56px; border-radius: 18px; border: 3px solid var(--cream); background: var(--red); color: #fff; font-size: 20px; font-weight: 800; padding: 8px 14px; }
+/* Start and Ready stay in reach however tall the lobby gets. */
+.big.go { position: sticky; bottom: 0; z-index: 2; box-shadow: 0 0 0 4px rgba(52, 28, 48, .55); }
+.big.go:disabled { opacity: 1; background: #a5685c; color: #ffe9d6; }
 .big.alt { background: var(--cream); color: var(--ink); }
 .big.gold { background: var(--gold); color: var(--ink); }
 .big.ghost { background: transparent; color: var(--cream); }
@@ -94,6 +106,9 @@ select { height: 44px; border: 2px solid var(--ink); border-radius: 12px; paddin
 .score .t0 { background: #cfdcf8; } .score .t1 { background: #fbd3e1; }
 .prize { text-align: center; } .trophy { width: 100px; height: 90px; }
 .fine { font-size: 14px; }
+
+/* Menus cover the game, so its text should not show through. */
+#hud:has(~ #screen:not(:empty)) { visibility: hidden; }
 
 #turn { display: none; position: fixed; inset: 0; z-index: 9; background: var(--red); color: var(--cream); place-content: center; text-align: center; font-size: 18px; }
 #turn p { font-size: 40px; font-weight: 900; margin: 0; }

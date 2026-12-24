@@ -30,11 +30,19 @@ export interface Level {
 
 export const LEVELS = [sink, drawer, stovetop, fridge, chimney, roof] as unknown as Level[]
 
+export const PRACTICE = 99
+const practice: Level = {
+  id: 'practice', name: 'Practice Flight', theme: 'sink', hint: '', start: [5, 1], exit: 23,
+  blocks: [{ x: 2.4, y: 7, w: 4.8, h: 0.7 }, { x: 7.6, y: 14, w: 4.8, h: 0.7 }],
+  movers: [], flames: [], steam: [], checkpoints: [[7.6, 15.3]], peppers: [[7.6, 10.4]],
+}
+
 const made = new Map<number, Level>()
 /** Small numbers are the built-in climbs; a date such as 20261224 is that day's pot;
  * numbers from RACE_BASE up are race courses. */
 export function getLevel(n: number): Level | null {
   if (LEVELS[n]) return LEVELS[n]
+  if (n === PRACTICE) return practice
   if (!isDaily(n) && !isRace(n)) return null
   if (!made.has(n)) {
     if (made.size > 8) made.clear()

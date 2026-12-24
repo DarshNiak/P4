@@ -18,6 +18,7 @@ One-time setup: Settings, then Pages, then **Deploy from a branch**, choose `gh-
 | `npm run dev` | Run locally, also reachable from phones on your network |
 | `npm test` | Rules and network tests, plus an autopilot that must finish every level with 1 to 4 players |
 | `npm run e2e` | Two browsers playing over real WebRTC (needs Playwright with Chromium) |
+| `npm run e2e:first` | A first-time player: practice flight, sound levels, starting over, calling a climb off |
 | `npm run e2e:race` | Pot Race: four browsers play a full match, rematch and return to the lobby |
 | `npm run e2e:launch` | Launch checklist: screen sizes, speed, traffic and four browsers finishing together |
 

@@ -65,6 +65,7 @@ If a player leaves, their seat is removed and thrust is rebalanced.
 ### Modes
 - **Voyage (v1):** co-op climb through the levels.
 - **Daily Pot:** one seeded level per day, generated from the UTC date; best time stored locally.
+- **Practice flight:** seven short lessons on a tiny course, offered first to new players and kept in Help. Each lesson waits for the player; nobody who flies ahead is held back.
 - **Pot Race:** two teams (Blueberry and Raspberry) of one to three players race separate pots up the same short course, new every round. Best of three. The rival pot shows as a see-through ghost that cannot be touched. A player alone on a team flies two beans. If a whole team is gone for 20 seconds, the other team wins. The host runs both pots; winning a match unlocks the Golden Gherkin hat.
 
 ## 4. Levels
