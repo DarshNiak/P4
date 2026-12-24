@@ -166,7 +166,7 @@ If the chosen library exposes only reliable channels, drop stale messages by seq
 | Menus | Plain HTML and CSS |
 | Saves | `localStorage` |
 | Tests | Vitest; Playwright with several browser contexts |
-| Deploy | GitHub Actions to GitHub Pages |
+| Deploy | GitHub Actions publishes to the `gh-pages` branch |
 
 ```
 src/
@@ -180,7 +180,7 @@ src/
 .github/workflows/deploy.yml
 ```
 
-**GitHub Pages notes:** Vite's `base` is relative, so any repository path works; use hash links, since Pages has no route rewriting; set the Pages source to GitHub Actions; Pages supplies the HTTPS that WebRTC work needs. Pages on a private repository requires a paid GitHub plan.
+**GitHub Pages notes:** Vite's `base` is relative, so any repository path works; use hash links, since Pages has no route rewriting; set the Pages source to the `gh-pages` branch; Pages supplies the HTTPS that WebRTC work needs. Pages on a private repository requires a paid GitHub plan.
 
 ### Performance targets
 - 60 fps on a mid-range phone from the last four years; never below 30.

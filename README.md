@@ -6,8 +6,9 @@ The design is in [docs/PRD.md](docs/PRD.md).
 
 ## Put it online
 
-1. In the repository, open Settings, then Pages, and set Source to **GitHub Actions**.
-2. Merge to `main`. The workflow tests, builds and publishes the game.
+Every push to `main` or the working branch tests and builds the game, then publishes it to the `gh-pages` branch. Never edit `gh-pages` by hand: each deploy replaces it.
+
+One-time setup: Settings, then Pages, then **Deploy from a branch**, choose `gh-pages` and `/ (root)`, and save.
 
 ## Work on it
 
