@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | v1 in progress: three levels playable solo and online |
+| Status | v1.1 built: six levels, Daily Pot, hats and host takeover |
 | Platform | Web browser; phone portrait first, desktop supported |
 | Players | 1–4 online |
 | Hosting | GitHub Pages, static files only |
@@ -63,7 +63,7 @@ If a player leaves, their seat is removed and thrust is rebalanced.
 
 ### Modes
 - **Voyage (v1):** co-op climb through the levels.
-- **Daily Pot (v1.1):** one seeded level per day, generated from the date; best time stored locally.
+- **Daily Pot:** one seeded level per day, generated from the UTC date; best time stored locally.
 - **Pot Race (v2):** two pots of two players.
 
 ## 4. Levels
@@ -75,9 +75,9 @@ Levels are vertical and scroll upward, which suits a portrait screen.
 | 1 | Under the Sink | Basic lift and balance | 2 min |
 | 2 | Cutlery Drawer | Narrow gaps, sliding trays | 3 min |
 | 3 | Stovetop | Timed flames, rising steam | 4 min |
-| 4 (v1.1) | The Fridge | Slippery ledges, swinging doors | 4 min |
-| 5 (v1.1) | Chimney | Side wind, falling soot | 5 min |
-| 6 (v1.1) | Above the Roof | Moving clouds, curious birds | 6 min |
+| 4 | The Fridge | Slippery ledges, swinging doors | 4 min |
+| 5 | Chimney | Side wind, falling soot | 5 min |
+| 6 | Above the Roof | Moving clouds, curious birds | 6 min |
 
 Each level has at least two checkpoints and five peppers. Levels are JSON data, so adding one needs no engine change.
 
@@ -87,7 +87,7 @@ Each level has at least two checkpoints and five peppers. Levels are JSON data, 
 - **Style:** paper cut-out shapes, thick cream outlines, warm kitchen colours. Vector or generated shapes keep downloads small.
 - **Comedy:** beans squash, puff up and panic. Toots are coloured puffs with pitch tied to gas level. Silly, never gross.
 - **Music:** original kitchen percussion that gains layers with height.
-- **Cosmetics (v1.1):** hats unlocked by local achievements, stored on the device.
+- **Cosmetics:** six hats unlocked by local achievements, stored on the device.
 
 ## 6. Portrait mobile experience
 
@@ -152,7 +152,7 @@ If the chosen library exposes only reliable channels, drop stale messages by seq
 |---|---|
 | Client drops | Seat idles for 20 s, then is removed; rejoining restores it |
 | Host backgrounds | Game pauses for everyone with a notice |
-| Host leaves | v1: return to Home, checkpoint kept locally. v1.1: host migration |
+| Host leaves | The next player by seat takes over from the last snapshot; the empty seat goes after 20 s. A former host that returns is told it was replaced |
 | Room full or in progress | Clear message; late joiners enter at the next level |
 
 ## 8. Technical plan
@@ -200,7 +200,8 @@ No accounts, analytics or cookies. Nicknames are limited to 12 characters, rende
 | 2 | Online prototype | Two phones, one on Wi-Fi and one on mobile data, finish that level |
 | 3 | Vertical slice | Four players, full lobby, levels 1–2, final art style, live on Pages |
 | 4 | v1 content | Three levels, audio, settings, disconnect handling |
-| 5 | Launch | Acceptance checklist passes |
+| 5 | v1.1 | Levels 4–6, Daily Pot, hats, host takeover |
+| 6 | Launch | Acceptance checklist passes on real phones |
 
 Prove 1 and 2 before making art. Flight feel and connectivity are the largest risks.
 
@@ -229,4 +230,3 @@ Prove 1 and 2 before making art. Flight feel and connectivity are the largest ri
 
 1. Is the title Bean Voyage acceptable, subject to a name check?
 2. Is a third-party TURN service acceptable if too many players cannot connect?
-3. Should host migration move from v1.1 into v1?

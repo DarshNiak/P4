@@ -1,18 +1,18 @@
-import { LEVELS } from '../sim/levels'
+import { getLevel } from '../sim/levels'
 import { type BeanInput, Sim, type View, idleInput } from '../sim/sim'
 import { CFG } from '../sim/config'
-import { type HostMsg, MAX_PLAYERS, type Player, type Results, VERSION, cleanName, lerpView, packView, parseClient, toJson } from './protocol'
+import { type Handoff, type HostMsg, MAX_PLAYERS, type Player, type Results, VERSION, cleanName, lerpView, packView, parseClient, toJson } from './protocol'
 import type { Transport } from './transport'
 import type { Game, GameEvents } from './game'
 
 const DROP_AFTER = 20_000
 
-interface Seat extends Player { peer: string | null; pid: string; lastN: number; lostAt: number; inRound: boolean; budget: number }
+interface Seat extends Omit<Player, 'peer'> { peer: string | null; pid: string; lastN: number; lostAt: number; budget: number }
 
 /** Runs the only real simulation. Also used, with no transport, for solo play. */
 export class Host implements Game {
   readonly isHost = true
-  mySlot = 0
+  readonly mySlot: number
   level = 0
   players: Player[] = []
   playing = false
@@ -26,14 +26,28 @@ export class Host implements Game {
   private snapAcc = 0
   private n = 0
   private round = 0
+  /** Goes up at every takeover, so a returning old host knows it has been replaced. */
+  private epoch = 0
+  private me: Seat
 
-  constructor(private net: Transport | null, private ev: GameEvents, name: string, kind: number) {
-    this.seats.push({
-      slot: 0, name: cleanName(name), kind, ready: true, online: true,
-      peer: null, pid: 'host', lastN: 0, lostAt: 0, inRound: false, budget: 0,
-    })
+  constructor(private net: Transport | null, private ev: GameEvents, name: string, kind: number, hat: number, from?: Handoff) {
+    this.mySlot = from?.mySlot ?? 0
+    const extra = { pid: '', lastN: -1, lostAt: performance.now(), budget: 60 }
+    if (from) {
+      this.level = from.level
+      this.round = from.round
+      this.epoch = from.epoch + 1
+      this.seats = from.players.map((p) => ({
+        ...p, ...extra, host: p.slot === from.mySlot, ready: p.ready || p.slot === from.mySlot,
+        peer: p.online && p.slot !== from.mySlot ? p.peer : null,
+      }))
+    } else {
+      this.seats.push({ slot: 0, name: cleanName(name), kind, hat, ready: true, online: true, host: true, peer: null, ...extra })
+    }
+    this.me = this.seats.find((s) => s.slot === this.mySlot)!
     this.publish()
-    net?.onMessage((m, from) => this.receive(m, from))
+    net?.onMessage((m, peer) => this.receive(m, peer))
+    net?.onJoin((peer) => this.send({ k: 'claim', epoch: this.epoch }, peer))
     net?.onLeave((peer) => {
       const s = this.seats.find((x) => x.peer === peer)
       if (!s) return
@@ -54,13 +68,14 @@ export class Host implements Game {
   }
 
   private publish(): void {
-    this.players = this.seats.map(({ slot, name, kind, ready, online }) => ({ slot, name, kind, ready, online }))
+    this.players = this.seats.map(({ slot, name, kind, hat, ready, online, host, peer }) => (
+      { slot, name, kind, hat, ready, online, host, peer: (host ? this.net?.self : peer) ?? '' }))
   }
 
   private sync(): void {
     this.publish()
     for (const s of this.seats) {
-      if (s.peer) this.send({ k: 'lobby', players: this.players, level: this.level, you: s.slot, playing: this.playing }, s.peer)
+      if (s.peer) this.send({ k: 'lobby', players: this.players, level: this.level, you: s.slot, playing: this.playing, epoch: this.epoch }, s.peer)
     }
     this.ev.lobby()
   }
@@ -71,6 +86,11 @@ export class Host implements Game {
   }
 
   private receive(raw: unknown, from: string): void {
+    const claim = raw as { k?: unknown; epoch?: unknown } | null
+    if (claim && claim.k === 'claim' && typeof claim.epoch === 'number') {
+      if (claim.epoch > this.epoch) this.ev.lost('replaced')
+      return
+    }
     const m = parseClient(raw)
     if (!m) return
     let s = this.seats.find((x) => x.peer === from)
@@ -78,19 +98,20 @@ export class Host implements Game {
       if (m.v !== VERSION) return this.send({ k: 'no', why: 'version' }, from)
       if (!s) {
         // The same browser coming back takes its old seat.
-        s = this.seats.find((x) => x.peer === null && x.pid === m.pid && x.slot !== 0)
-        if (s) { s.peer = from; s.online = true; s.lastN = -1 }
+        s = this.seats.find((x) => x.peer === null && x.pid === m.pid && x !== this.me)
+        if (s) { s.peer = from; s.online = true; s.lastN = -1; s.name = m.name }
         else {
           if (this.seats.length >= MAX_PLAYERS) return this.send({ k: 'no', why: 'full' }, from)
-          const slot = [1, 2, 3].find((i) => !this.seats.some((x) => x.slot === i))!
+          const slot = [0, 1, 2, 3].find((i) => !this.seats.some((x) => x.slot === i))!
           s = {
-            slot, name: m.name, kind: this.freeKind(m.kind), ready: false, online: true,
-            peer: from, pid: m.pid, lastN: -1, lostAt: 0, inRound: false, budget: 0,
+            slot, name: m.name, kind: this.freeKind(m.kind), hat: m.hat, host: false, ready: false, online: true,
+            peer: from, pid: m.pid, lastN: -1, lostAt: 0, budget: 0,
           }
           this.seats.push(s)
           this.seats.sort((a, b) => a.slot - b.slot)
         }
       }
+      s.pid = m.pid
       this.sync()
       if (this.playing) {
         this.send({ k: 'start', level: this.level, round: this.round }, from)
@@ -104,7 +125,9 @@ export class Host implements Game {
         if (m.n > s.lastN) { s.lastN = m.n; this.sim?.setInput(s.slot, { dir: m.dir, toot: m.toot, mega: m.mega }) }
         break
       case 'ready': s.ready = m.on; this.sync(); break
-      case 'kind': if (!this.playing) { s.kind = this.freeKind(m.kind, s); this.sync() } break
+      case 'look':
+        if (!this.playing) { s.kind = this.freeKind(m.kind, s); s.hat = m.hat; this.sync() }
+        break
       case 'vote': this.sim?.voteRespawn(s.slot); break
       case 'emote': this.showEmote(s.slot, m.e); break
       case 'ping': this.send({ k: 'pong', at: m.at }, from); break
@@ -117,20 +140,30 @@ export class Host implements Game {
   }
 
   setReady(): void {}
-  setKind(kind: number): void { this.seats[0].kind = this.freeKind(kind, this.seats[0]); this.sync() }
+  setLook(kind: number, hat: number): void { this.me.kind = this.freeKind(kind, this.me); this.me.hat = hat; this.sync() }
   setLevel(level: number): void { this.level = level; this.sync() }
-  vote(): void { this.sim?.voteRespawn(0) }
-  emote(e: number): void { this.showEmote(0, e) }
+  vote(): void { this.sim?.voteRespawn(this.mySlot) }
+  emote(e: number): void { this.showEmote(this.mySlot, e) }
 
   start(): void {
     const seats = this.seats.filter((s) => s.online)
-    for (const s of this.seats) s.inRound = s.online
     const beans = this.solo
-      ? [{ slot: 0, kind: this.seats[0].kind }, { slot: 0, kind: (this.seats[0].kind + 1) % 4 }]
+      ? [{ slot: this.mySlot, kind: this.me.kind }]
       : seats.map((s) => ({ slot: s.slot, kind: s.kind }))
     // One player always flies two beans, even in an online room.
-    if (beans.length === 1) beans.push({ slot: 0, kind: (beans[0].kind + 1) % 4 })
-    this.sim = new Sim(LEVELS[this.level], beans, seats.length === 1)
+    if (beans.length === 1) beans.push({ slot: this.mySlot, kind: (beans[0].kind + 1) % 4 })
+    this.begin(new Sim(getLevel(this.level)!, beans, seats.length === 1))
+  }
+
+  /** Pick up the climb exactly where the last snapshot left it. */
+  resume(v: View): void {
+    const sim = new Sim(getLevel(this.level)!, v.beans, new Set(v.beans.map((b) => b.slot)).size === 1)
+    sim.restore(v)
+    this.begin(sim)
+  }
+
+  private begin(sim: Sim): void {
+    this.sim = sim
     this.prev = this.cur = this.sim.view()
     this.acc = this.snapAcc = 0
     this.playing = true
@@ -150,7 +183,7 @@ export class Host implements Game {
   toLobby(): void {
     this.playing = false
     this.sim = null
-    for (const s of this.seats) if (s.slot !== 0) s.ready = false
+    for (const s of this.seats) if (s !== this.me) s.ready = false
     this.sync()
   }
 
@@ -160,7 +193,7 @@ export class Host implements Game {
     const sim = this.sim
     if (!sim || !this.playing || !this.prev || !this.cur) return this.cur
     if (this.paused) return this.cur
-    const mine = sim.beans.filter((b) => b.slot === 0)
+    const mine = sim.beans.filter((b) => b.slot === this.mySlot)
     mine.forEach((b, i) => { b.input = inputs[Math.min(i, inputs.length - 1)] })
 
     this.acc += Math.min(dt, 0.1)
@@ -194,7 +227,8 @@ export class Host implements Game {
     this.seats = this.seats.filter((s) => !gone.includes(s))
     if (this.sim) {
       const left = this.sim.beans.filter((b) => !gone.some((g) => g.slot === b.slot))
-      if (left.length !== this.sim.beans.length && left.length) this.sim.setBeans(left)
+      if (left.length === 1 && this.sim.beans.length > 1) this.sim.goSolo(left[0].slot, left[0].kind)
+      else if (left.length !== this.sim.beans.length && left.length) this.sim.setBeans(left)
     }
     this.sync()
   }

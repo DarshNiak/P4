@@ -1,6 +1,6 @@
 import { Body, Box, Circle, Polygon, Vec2, World } from 'planck'
 import { CFG } from './config'
-import { type Level, moverPose, zoneOn } from './levels'
+import { type Level, critterPose, moverPose, zoneOn } from './levels'
 
 /** What one player is asking their bean to do. `dir` is the way the bean pushes (radians, 0 = right). */
 export interface BeanInput { dir: number; toot: boolean; mega: boolean }
@@ -103,6 +103,32 @@ export class Sim {
     this.pot.setMassData({ mass: 1, center: new Vec2(0, 0), I: CFG.inertia })
   }
 
+  /** Take over a climb from a snapshot when the previous host has gone. */
+  restore(v: View): void {
+    this.tick = Math.round(v.t / CFG.step)
+    this.peppers = v.peppers
+    this.checkpoint = v.checkpoint
+    this.falls = v.falls
+    this.hits = v.hits
+    this.boost = v.boost
+    this.pot.setTransform(new Vec2(v.x, v.y), v.a)
+    this.peak = v.y
+    this.level.movers.forEach((m, i) => {
+      const p = moverPose(m, this.t)
+      this.movers[i].setTransform(new Vec2(p.x, p.y), p.a)
+    })
+    for (const b of this.beans) {
+      const o = v.beans.find((q) => q.slot === b.slot && q.kind === b.kind)
+      if (o) { b.gas = o.gas; b.burst = o.burst }
+    }
+  }
+
+  /** One player cannot fly one bean, so the last one left gets a second and the levelling help. */
+  goSolo(slot: number, kind: number): void {
+    this.solo = true
+    this.setBeans([{ slot, kind }, { slot, kind: (kind + 1) % 4 }])
+  }
+
   setInput(slot: number, input: BeanInput, kind?: number): void {
     for (const b of this.beans) {
       if (b.slot === slot && (kind === undefined || b.kind === kind)) b.input = input
@@ -193,6 +219,17 @@ export class Sim {
         pot.setLinearVelocity(new Vec2(side * CFG.hotKnock * 0.7, CFG.hotKnock * 0.8))
         pot.setAngularVelocity(-side * 5)
         for (const b of this.beans) b.gas = Math.max(0, b.gas - CFG.hotGasLoss)
+        this.hotUntil = t + CFG.hotCooldown
+        this.hits++
+      }
+    }
+
+    for (const c of this.level.critters ?? []) {
+      const q = critterPose(c, t)
+      const dx = p.x - q.x, dy = p.y - q.y, d = Math.hypot(dx, dy)
+      if (t >= this.hotUntil && d < c.r + 1) {
+        pot.setLinearVelocity(new Vec2((dx / (d || 1)) * CFG.shove, (dy / (d || 1)) * CFG.shove * 0.6))
+        pot.setAngularVelocity(dx > 0 ? -4 : 4)
         this.hotUntil = t + CFG.hotCooldown
         this.hits++
       }

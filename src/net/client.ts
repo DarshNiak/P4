@@ -1,10 +1,11 @@
-import { LEVELS } from '../sim/levels'
+import { getLevel } from '../sim/levels'
 import { type BeanInput, type View, idleInput } from '../sim/sim'
 import type { Game, GameEvents } from './game'
 import { type ClientMsg, type HostMsg, type Player, SnapBuffer, VERSION, toJson, unpackView } from './protocol'
 import type { Transport } from './transport'
 
 const JOIN_TIMEOUT = 15_000
+const TAKEOVER_TIMEOUT = 8_000
 
 /** Sends input to the host and plays back what the host says happened. */
 export class Client implements Game {
@@ -16,6 +17,9 @@ export class Client implements Game {
   paused = false
   ping = 0
   private host: string | null = null
+  /** While a takeover is under way, the only device allowed to become our host. */
+  private heir: string | null = null
+  private epoch = 0
   private buffer = new SnapBuffer()
   private round = -1
   private n = 0
@@ -26,10 +30,10 @@ export class Client implements Game {
   private blocked = false
   private over = false
 
-  constructor(private net: Transport, private ev: GameEvents, private me: { pid: string; name: string; kind: number }) {
+  constructor(private net: Transport, private ev: GameEvents, private me: { pid: string; name: string; kind: number; hat: number }) {
     net.onMessage((m, from) => this.receive(m as HostMsg, from))
     net.onJoin((peer) => this.hello(peer))
-    net.onLeave((peer) => { if (peer === this.host) this.fail('host-left') })
+    net.onLeave((peer) => { this.gone(peer) })
     net.onBlocked(() => { this.blocked = true })
     this.timer = window.setTimeout(() => this.fail(this.blocked ? 'blocked' : 'timeout'), JOIN_TIMEOUT)
     this.pinger = window.setInterval(() => this.send({ k: 'ping', at: Math.round(performance.now()) }), 1000)
@@ -38,6 +42,30 @@ export class Client implements Game {
   private hello(peer: string): void {
     // Only the host answers a hello; other guests ignore it.
     if (!this.host) this.net.send(toJson({ k: 'hello', v: VERSION, ...this.me }), peer)
+  }
+
+  private gone(peer: string): void {
+    if (this.over || !this.host && !this.heir) return
+    this.players = this.players.map((p) => p.peer === peer ? { ...p, online: false } : p)
+    if (peer === this.host || peer === this.heir) this.takeover()
+  }
+
+  /** Every guest knows the same player list, so all agree on who is next without a vote. */
+  private takeover(): void {
+    clearTimeout(this.timer)
+    this.host = null
+    const next = this.players.find((p) => p.online && !p.host)
+    if (!next) return this.fail('host-left')
+    if (next.slot === this.mySlot) {
+      const view = this.playing ? this.buffer.latest() : null
+      this.stop()
+      this.ev.promote({ mySlot: this.mySlot, players: this.players, level: this.level, round: this.round, epoch: this.epoch, view })
+      return
+    }
+    this.heir = next.peer
+    this.net.send(toJson({ k: 'hello', v: VERSION, ...this.me }), next.peer)
+    this.timer = window.setTimeout(() => this.gone(this.heir!), TAKEOVER_TIMEOUT)
+    this.ev.handover()
   }
 
   private send(m: ClientMsg): void { if (this.host) this.net.send(toJson(m), this.host) }
@@ -50,13 +78,18 @@ export class Client implements Game {
 
   private receive(m: HostMsg, from: string): void {
     if (this.over || typeof m !== 'object' || m === null) return
-    if (this.host && from !== this.host) return
+    const boss = this.host ?? this.heir
+    if (boss && from !== boss) return
     if (m.k === 'no') return this.fail(m.why === 'full' ? 'full' : 'version')
     if (m.k === 'lobby') {
-      if (!Array.isArray(m.players) || m.players.length > 4 || !LEVELS[m.level]) return
+      if (!Array.isArray(m.players) || m.players.length > 4 || !getLevel(m.level)) return
+      // A former host that wakes up late must not win back its guests.
+      if (this.heir && !(m.epoch > this.epoch)) return
       this.host = from
+      this.heir = null
+      this.epoch = Number(m.epoch) || 0
       clearTimeout(this.timer)
-      this.players = m.players.map((p) => ({ ...p, name: String(p.name).slice(0, 12), kind: Number(p.kind) & 3 }))
+      this.players = m.players.map((p) => ({ ...p, name: String(p.name).slice(0, 12), kind: Number(p.kind) & 3, hat: Number(p.hat) & 7, peer: String(p.peer) }))
       this.level = m.level
       this.mySlot = m.you
       this.playing = m.playing
@@ -66,7 +99,7 @@ export class Client implements Game {
     if (!this.host) return
     switch (m.k) {
       case 'start':
-        if (!LEVELS[m.level]) return
+        if (!getLevel(m.level)) return
         this.level = m.level
         this.round = m.round
         this.buffer = new SnapBuffer()
@@ -83,12 +116,12 @@ export class Client implements Game {
       case 'end': this.playing = false; this.ev.end(m.results); break
       case 'emote': this.ev.emote(m.slot, m.e & 3); break
       case 'pong': this.ping = Math.round(performance.now() - m.at); break
-      case 'bye': this.fail('host-left'); break
+      case 'bye': this.gone(from); break
     }
   }
 
   setReady(on: boolean): void { this.send({ k: 'ready', on }) }
-  setKind(kind: number): void { this.send({ k: 'kind', kind }) }
+  setLook(kind: number, hat: number): void { this.me.kind = kind; this.me.hat = hat; this.send({ k: 'look', kind, hat }) }
   vote(): void { this.send({ k: 'vote' }) }
   emote(e: number): void { this.send({ k: 'emote', e }) }
 
@@ -110,10 +143,14 @@ export class Client implements Game {
     }
   }
 
-  leave(): void {
+  private stop(): void {
     this.over = true
     clearTimeout(this.timer)
     clearInterval(this.pinger)
+  }
+
+  leave(): void {
+    this.stop()
     this.net.leave()
   }
 }

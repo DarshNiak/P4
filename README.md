@@ -23,4 +23,4 @@ Flight feel is tuned in `src/sim/config.ts`. Levels are JSON files in `src/level
 
 ## How online play works
 
-The room creator's browser runs the game and everyone else connects to it directly over WebRTC. Free public Nostr relays introduce the players; no server is run for this project. Some mobile and office networks block direct connections, and the game ends if the host leaves.
+The room creator's browser runs the game and everyone else connects to it directly over WebRTC. Free public Nostr relays introduce the players; no server is run for this project. Some mobile and office networks block direct connections, and if the host leaves, the next player takes over and the climb continues.

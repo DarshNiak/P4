@@ -5,23 +5,27 @@ import { Client } from './net/client'
 import type { Game, GameEvents } from './net/game'
 import { Host } from './net/host'
 import type { Results } from './net/protocol'
-import { cleanCode, newCode, openRoom } from './net/transport'
-import { BEANS, EMOTES, Renderer, drawBean } from './render'
-import { LEVELS } from './sim/levels'
+import { type Transport, cleanCode, newCode, openRoom } from './net/transport'
+import { HATS, earned } from './hats'
+import { BEANS, EMOTES, Renderer, drawBean, drawHat } from './render'
+import { LEVELS, getLevel, isDaily, today } from './sim/levels'
 import type { View } from './sim/sim'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const stage = $('stage'), screenEl = $('screen'), hud = $('hud'), note = $('note'), emoteBox = $('emotes')
 
 // ---------- saved settings ----------
-interface Save { name: string; kind: number; volume: number; toots: boolean; music: boolean; reduced: boolean; left: boolean; best: Record<string, number> }
+interface Save { name: string; kind: number; hat: number; hats: number[]; volume: number; toots: boolean; music: boolean; reduced: boolean; left: boolean; best: Record<string, number> }
 const KEY = 'bean-voyage'
 const defaults: Save = {
-  name: '', kind: 0, volume: 0.7, toots: true, music: true, left: false, best: {},
+  name: '', kind: 0, hat: 0, hats: [], volume: 0.7, toots: true, music: true, left: false, best: {},
   reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
 }
 let save: Save = defaults
 try { save = { ...defaults, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') } } catch { /* private mode or bad data */ }
+// Yesterday's pots are gone, so their times can go too.
+for (const id of Object.keys(save.best)) if (id.startsWith('daily-') && id !== `daily-${today()}`) delete save.best[id]
+if (!save.hats.includes(save.hat)) save.hat = 0
 const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(save)) } catch { /* storage unavailable */ } }
 
 /** Lets a player who drops out reclaim their seat; lives only as long as the tab. */
@@ -76,10 +80,14 @@ let ready = false
 let last: View | null = null
 let results: Results | null = null
 let menuOpen = false
+let net: Transport | null = null
+let newHats: number[] = []
+let flash = { text: '', until: 0 }
 /** Bumped whenever we leave, so a slow connection cannot reopen a cancelled room. */
 let attempt = 0
 
 const solo = () => game instanceof Host && game.solo
+const levelOf = (g: Game) => getLevel(g.level)!
 const clearHash = () => history.replaceState(null, '', location.pathname + location.search)
 const wantedLevel = (): number => Math.max(0, LEVELS.findIndex((l) => !save.best[l.id]))
 
@@ -87,8 +95,10 @@ function goHome(): void {
   attempt++
   game?.leave()
   game = null
+  net = null
   last = null
   results = null
+  keepAwake(false)
   menuOpen = false
   hud.hidden = true
   input.enabled = false
@@ -97,23 +107,50 @@ function goHome(): void {
 }
 
 // ---------- screens ----------
-function beanPicker(selected: number, taken: Set<number>, pick: (k: number) => void): HTMLElement {
+function beanPicker(selected: number, taken: Set<number>, hat: number, pick: (k: number) => void): HTMLElement {
   return el('div', { class: 'beans' }, ...BEANS.map((b, k) => {
     const cv = el('canvas', { width: 112, height: 104 })
     const c = cv.getContext('2d')!
-    c.translate(56, 54)
-    drawBean(c, k, 30)
+    c.translate(56, 62)
+    drawBean(c, k, 27)
+    if (k === selected) drawHat(c, hat, k, 27)
     const n = el('button', { disabled: taken.has(k), onclick: () => { audio.tap(); pick(k) } }, cv, b.name)
     n.setAttribute('aria-pressed', String(k === selected))
     return n
   }))
 }
 
+function hatPicker(pick: (h: number) => void): HTMLElement {
+  return el('div', { class: 'hats' }, ...HATS.map((h, i) => {
+    const has = i === 0 || save.hats.includes(i)
+    const cv = el('canvas', { width: 80, height: 72 })
+    const c = cv.getContext('2d')!
+    c.translate(40, 88)
+    if (has) drawHat(c, i, 0, 44)
+    else { c.fillStyle = '#a98f6a'; c.font = '800 34px sans-serif'; c.textAlign = 'center'; c.fillText('?', 0, -38) }
+    const b = el('button', { disabled: !has, title: has ? h.name : h.how, onclick: () => { audio.tap(); pick(i) } }, cv)
+    b.setAttribute('aria-label', has ? h.name : `Locked. ${h.how}`)
+    b.setAttribute('aria-pressed', String(save.hat === i))
+    return b
+  }))
+}
+
+function wardrobe(): void {
+  show(
+    el('h2', {}, 'Hats'),
+    el('div', { class: 'card' }, beanPicker(save.kind, new Set(), save.hat, (k) => { save.kind = k; persist(); wardrobe() }),
+      hatPicker((h) => { save.hat = h; persist(); wardrobe() })),
+    el('div', { class: 'card' }, el('ul', { class: 'results' }, ...HATS.slice(1).map((h, i) =>
+      el('li', {}, el('span', {}, h.how), el('span', {}, save.hats.includes(i + 1) ? h.name : 'Locked'))))),
+    btn('Done', () => home()),
+  )
+}
+
 function profile(): HTMLElement {
   const name = el('input', { type: 'text', value: save.name, maxLength: 12, placeholder: 'Bean', autocomplete: 'off', id: 'name' })
   name.oninput = () => { save.name = name.value; persist() }
   const card = el('div', { class: 'card' }, el('label', {}, 'Your name', name),
-    beanPicker(save.kind, new Set(), (k) => { save.kind = k; persist(); card.replaceWith(profile()) }))
+    beanPicker(save.kind, new Set(), save.hat, (k) => { save.kind = k; persist(); card.replaceWith(profile()) }))
   return card
 }
 
@@ -123,8 +160,9 @@ function home(message = ''): void {
     el('p', { class: 'lede' }, 'One flying soup pot. Up to four gassy beans. Nobody can steer it alone.'),
     ...(message ? [el('div', { class: 'card' }, el('p', {}, message))] : []),
     btn('Play solo', () => levelSelect()),
+    btn(save.best[`daily-${today()}`] ? `Daily Pot: ${time(save.best[`daily-${today()}`])}` : 'Daily Pot', () => startSolo(today()), 'gold'),
     el('div', { class: 'row' }, btn('Create room', createScreen, 'alt'), btn('Join room', () => joinScreen(), 'alt')),
-    el('div', { class: 'row' }, btn('How to play', howTo, 'ghost'), btn('Settings', () => settings(home), 'ghost')),
+    el('div', { class: 'row three' }, btn('Help', howTo, 'ghost'), btn('Hats', wardrobe, 'ghost'), btn('Settings', () => settings(home), 'ghost')),
   )
 }
 
@@ -219,19 +257,20 @@ function lobby(): void {
   const me = g.players.find((p) => p.slot === g.mySlot)
   const taken = new Set(g.players.filter((p) => p.slot !== g.mySlot).map((p) => p.kind))
   const waiting = g.players.filter((p) => p.online && !p.ready)
-  const level = LEVELS[g.level]
+  const level = levelOf(g)
   const items: Kid[] = [
     el('div', { class: 'card' }, el('div', { class: 'code' }, code), ...(qrImg && g.isHost ? [qrImg] : [])),
     share,
     el('div', { class: 'card' },
       el('ul', { class: 'players' }, ...g.players.map((p) => el('li', {},
         el('span', {}, `${p.name}${p.slot === g.mySlot ? ' (you)' : ''}`),
-        el('span', {}, !p.online ? 'Reconnecting…' : p.slot === 0 ? 'Host' : p.ready ? 'Ready' : 'Not ready')))),
-      beanPicker(me?.kind ?? 0, taken, (k) => { save.kind = k; persist(); g.setKind(k) })),
+        el('span', {}, !p.online ? 'Reconnecting…' : p.host ? 'Host' : p.ready ? 'Ready' : 'Not ready')))),
+      beanPicker(me?.kind ?? 0, taken, save.hat, (k) => { save.kind = k; persist(); g.setLook(k, save.hat) }),
+      ...(save.hats.length ? [hatPicker((h) => { save.hat = h; persist(); g.setLook(me?.kind ?? save.kind, h) })] : [])),
   ]
   if (g instanceof Host) {
     items.push(
-      btn(`Level: ${level.name}`, () => g.setLevel((g.level + 1) % LEVELS.length), 'alt'),
+      btn(`Level: ${level.name}`, () => g.setLevel(isDaily(g.level) ? 0 : g.level + 1 < LEVELS.length ? g.level + 1 : today()), 'alt'),
       btn(waiting.length ? `Waiting for ${waiting[0].name}` : g.players.length > 1 ? 'Start' : 'Start alone', () => g.start(), '', waiting.length > 0))
   } else {
     items.push(
@@ -249,7 +288,7 @@ const AWARDS: [string, (s: Results['stats'][number]) => number][] = [
 ]
 
 function resultScreen(): void {
-  const g = game!, r = results!, l = LEVELS[g.level]
+  const g = game!, r = results!, l = levelOf(g)
   const line = (a: string, b: string) => el('li', {}, el('span', {}, a), el('span', {}, b))
   const who = (s: Results['stats'][number]) => solo() ? BEANS[s.kind & 3].name : g.players.find((p) => p.slot === s.slot)?.name ?? BEANS[s.kind & 3].name
   const awards = AWARDS.flatMap(([title, f]) => {
@@ -257,12 +296,13 @@ function resultScreen(): void {
     return top && f(top) !== 0 ? [line(title, who(top))] : []
   })
   const items: Kid[] = [
-    el('h2', {}, `Out of the ${l.name.replace(/^(The|Under the) /, '')}!`),
+    el('h2', {}, isDaily(g.level) ? 'Daily Pot done!' : `${l.name}: done!`),
+    ...(newHats.length ? [el('div', { class: 'card' }, el('p', {}, el('b', {}, 'New hat! '), newHats.map((h) => HATS[h].name).join(', ')))] : []),
     el('div', { class: 'card' }, el('ul', { class: 'results' }, line('Time', time(r.time)), line('Best', time(save.best[l.id] ?? r.time)),
       line('Big falls', String(r.falls)), line('Peppers', `${r.peppers} of ${l.peppers.length}`), ...awards)),
   ]
   if (g instanceof Host) {
-    if (g.level + 1 < LEVELS.length) items.push(btn(`Next: ${LEVELS[g.level + 1].name}`, () => { g.level++; g.start() }))
+    if (!isDaily(g.level) && g.level + 1 < LEVELS.length) items.push(btn(`Next: ${LEVELS[g.level + 1].name}`, () => { g.level++; g.start() }))
     items.push(btn('Climb again', () => g.start(), 'alt'))
     if (!g.solo) items.push(btn('Back to lobby', () => { results = null; last = null; g.toLobby() }, 'alt'))
   } else items.push(el('p', { class: 'lede' }, 'The host picks what is next.'))
@@ -291,7 +331,8 @@ const events: GameEvents = {
     results = null
     last = null
     menuOpen = false
-    renderer.begin(LEVELS[level])
+    renderer.begin(getLevel(level)!)
+    keepAwake(true)
     hud.hidden = false
     input.reset()
     input.enabled = true
@@ -307,15 +348,29 @@ const events: GameEvents = {
     hud.hidden = true
     audio.toots(null)
     audio.win()
-    const id = LEVELS[game!.level].id
-    if (!save.best[id] || r.time < save.best[id]) { save.best[id] = r.time; persist() }
+    keepAwake(false)
+    const l = levelOf(game!), id = l.id
+    if (!save.best[id] || r.time < save.best[id]) save.best[id] = r.time
+    newHats = earned(l, r).filter((h) => !save.hats.includes(h))
+    save.hats.push(...newHats)
+    persist()
     resultScreen()
   },
   emote(slot, e) { renderer.emote(slot, e); audio.tap() },
+  handover() { flash = { text: 'The host left. Finding a new one…', until: performance.now() + 8000 } },
+  promote(h) {
+    const g = new Host(net, events, save.name, save.kind, save.hat, h)
+    game = g
+    flash = { text: 'The host left. You’re hosting now!', until: performance.now() + 5000 }
+    if (h.view) g.resume(h.view)
+    else if (results) resultScreen()
+    else g.toLobby()
+  },
   lost(why) {
     goHome()
     home({
-      'host-left': 'The host left, so that pot has landed. Ask a friend to open a new room.',
+      'host-left': 'Everyone else left, so that pot has landed.',
+      replaced: 'You were away for a while, so a friend took over hosting. Join again with the same code.',
       timeout: 'No room answered. Check the code and that the host still has the game open. If both are right, a network may be blocking direct connections: try another Wi-Fi network, or let someone else host.',
       blocked: 'Your networks will not allow a direct connection. Try another Wi-Fi network, or let someone else host.',
       full: 'That pot already has four beans.',
@@ -325,7 +380,7 @@ const events: GameEvents = {
 }
 
 function startSolo(level: number): void {
-  const h = new Host(null, events, save.name, save.kind)
+  const h = new Host(null, events, save.name, save.kind, save.hat)
   h.level = level
   game = h
   h.start()
@@ -336,11 +391,12 @@ async function createRoom(): Promise<void> {
   connecting('Opening your room…')
   code = newCode()
   try {
-    const net = await openRoom(code)
-    if (mine !== attempt) return net.leave()
+    const room = await openRoom(code)
+    if (mine !== attempt) return room.leave()
+    net = room
     history.replaceState(null, '', `#${code}`)
     // The constructor reports the first lobby before `game` exists, so draw it here.
-    const h = new Host(net, events, save.name, save.kind)
+    const h = new Host(room, events, save.name, save.kind, save.hat)
     game = h
     h.setLevel(wantedLevel())
   } catch {
@@ -354,13 +410,23 @@ async function joinRoom(c: string): Promise<void> {
   ready = false
   connecting(`Looking for ${c}…`)
   try {
-    const net = await openRoom(c)
-    if (mine !== attempt) return net.leave()
+    const room = await openRoom(c)
+    if (mine !== attempt) return room.leave()
+    net = room
     history.replaceState(null, '', `#${c}`)
-    game = new Client(net, events, { pid: tabId(), name: save.name, kind: save.kind })
+    game = new Client(room, events, { pid: tabId(), name: save.name, kind: save.kind, hat: save.hat })
   } catch {
     if (mine === attempt) { goHome(); home('Could not connect. Check your connection and try again.') }
   }
+}
+
+// A phone that dims mid-climb would freeze everybody, so ask it to stay awake.
+let lock: WakeLockSentinel | null = null
+let wantAwake = false
+function keepAwake(on: boolean): void {
+  wantAwake = on
+  if (!on) { lock?.release().catch(() => {}); lock = null; return }
+  navigator.wakeLock?.request('screen').then((l) => { if (wantAwake) lock = l; else l.release() }).catch(() => {})
 }
 
 // ---------- HUD ----------
@@ -372,13 +438,14 @@ const heightEl = $('height'), clockEl = $('clock'), netEl = $('net'), pin = $('p
 const setText = (n: HTMLElement, t: string) => { if (n.textContent !== t) n.textContent = t }
 
 function drawHud(g: Game, v: View): void {
-  const l = LEVELS[g.level]
+  const l = levelOf(g)
   setText(heightEl, `${Math.max(0, Math.round(v.y - 1))} m`)
   setText(clockEl, time(v.t))
   setText(netEl, g.isHost ? (solo() ? '' : 'Host') : g.ping ? `${g.ping} ms` : '')
   pin.style.bottom = `${Math.min(100, Math.max(0, (v.y / l.exit) * 100))}%`
   let msg = ''
-  if (g.paused && !menuOpen) msg = g.isHost ? '' : 'Paused: the host stepped away'
+  if (performance.now() < flash.until) msg = flash.text
+  else if (g.paused && !menuOpen) msg = g.isHost ? '' : 'Paused: the host stepped away'
   else if (!v.beans.some((b) => b.slot === g.mySlot)) msg = 'Watching. You join on the next climb.'
   else if (v.votes) msg = `Back to the ladle? ${v.votes} of ${Math.floor(v.voters / 2) + 1} votes`
   else if (v.t < 7) msg = l.hint
@@ -415,9 +482,9 @@ function frame(now: number): void {
       if (jolt > 4.5 && jolt < 40) { audio.clang(Math.min(1, jolt / 12)); renderer.bump(jolt / 40) }
       speed = s
     }
-    renderer.draw(LEVELS[g.level], v, dt, solo() ? 0 : g.mySlot, new Map(solo() ? [] : g.players.map((p) => [p.slot, p.name])))
+    renderer.draw(levelOf(g), v, dt, g.mySlot, new Map(g.players.map((p) => [p.slot, p])))
     audio.toots(running ? v : null)
-    audio.music(running ? v.y / LEVELS[g.level].exit : null)
+    audio.music(running ? v.y / levelOf(g).exit : null)
     if (g.playing) drawHud(g, v)
     last = v
   } else {
@@ -435,6 +502,7 @@ document.addEventListener('visibilitychange', () => {
   input.reset()
   if (game instanceof Host && !menuOpen) game.setPaused(document.hidden)
   if (document.hidden) audio.toots(null)
+  else if (game?.playing) keepAwake(true)
 })
 addEventListener('pagehide', () => { game?.leave() })
 

@@ -1,5 +1,5 @@
 import type { BeanInput, View } from '../sim/sim'
-import type { Player, Results } from './protocol'
+import type { Handoff, Player, Results } from './protocol'
 
 export interface GameEvents {
   lobby(): void
@@ -7,7 +7,11 @@ export interface GameEvents {
   pause(on: boolean): void
   end(r: Results): void
   emote(slot: number, e: number): void
-  lost(why: 'host-left' | 'timeout' | 'blocked' | 'full' | 'version'): void
+  /** The host vanished and this device is next in line. */
+  promote(h: Handoff): void
+  /** Someone else is taking over; hold on. */
+  handover(): void
+  lost(why: 'host-left' | 'replaced' | 'timeout' | 'blocked' | 'full' | 'version'): void
 }
 
 /** The screens talk to this and never need to know who is hosting. */
@@ -20,7 +24,7 @@ export interface Game {
   readonly paused: boolean
   readonly ping: number
   setReady(on: boolean): void
-  setKind(kind: number): void
+  setLook(kind: number, hat: number): void
   vote(): void
   emote(e: number): void
   frame(dt: number, inputs: BeanInput[]): View | null

@@ -1,14 +1,18 @@
 import type { JsonValue } from '@trystero-p2p/core/types'
 import type { BeanInput, Stats, View } from '../sim/sim'
 
-export const VERSION = 1
+export const VERSION = 2
+export const HAT_COUNT = 7
 export const MAX_PLAYERS = 4
 
-export interface Player { slot: number; name: string; kind: number; ready: boolean; online: boolean }
+export interface Player { slot: number; name: string; kind: number; hat: number; ready: boolean; online: boolean; host: boolean; peer: string }
+
+/** What a guest needs to carry on as host. */
+export interface Handoff { mySlot: number; players: Player[]; level: number; round: number; epoch: number; view: View | null }
 export interface Results { time: number; falls: number; peppers: number; hits: number; stats: Stats[] }
 
 export type HostMsg =
-  | { k: 'lobby'; players: Player[]; level: number; you: number; playing: boolean }
+  | { k: 'lobby'; players: Player[]; level: number; you: number; playing: boolean; epoch: number }
   | { k: 'start'; level: number; round: number }
   | { k: 'snap'; n: number; r: number; v: number[] }
   | { k: 'pause'; on: boolean }
@@ -16,13 +20,14 @@ export type HostMsg =
   | { k: 'emote'; slot: number; e: number }
   | { k: 'no'; why: 'full' | 'version' }
   | { k: 'pong'; at: number }
+  | { k: 'claim'; epoch: number }
   | { k: 'bye' }
 
 export type ClientMsg =
-  | { k: 'hello'; v: number; pid: string; name: string; kind: number }
+  | { k: 'hello'; v: number; pid: string; name: string; kind: number; hat: number }
   | { k: 'input'; n: number; dir: number; toot: boolean; mega: boolean }
   | { k: 'ready'; on: boolean }
-  | { k: 'kind'; kind: number }
+  | { k: 'look'; kind: number; hat: number }
   | { k: 'vote' }
   | { k: 'emote'; e: number }
   | { k: 'ping'; at: number }
@@ -43,12 +48,12 @@ export function parseClient(raw: unknown): ClientMsg | null {
   switch (m.k) {
     case 'hello':
       return typeof m.pid === 'string' && m.pid.length <= 40 && num(m.v, 0, 1e6)
-        ? { k: 'hello', v: m.v, pid: m.pid, name: cleanName(m.name), kind: int(m.kind, 0, 3) ? m.kind : 0 } : null
+        ? { k: 'hello', v: m.v, pid: m.pid, name: cleanName(m.name), kind: int(m.kind, 0, 3) ? m.kind : 0, hat: int(m.hat, 0, HAT_COUNT - 1) ? m.hat : 0 } : null
     case 'input':
       return int(m.n, 0, 1e9) && num(m.dir, -7, 7) && typeof m.toot === 'boolean' && typeof m.mega === 'boolean'
         ? { k: 'input', n: m.n, dir: m.dir, toot: m.toot, mega: m.mega } : null
     case 'ready': return typeof m.on === 'boolean' ? { k: 'ready', on: m.on } : null
-    case 'kind': return int(m.kind, 0, 3) ? { k: 'kind', kind: m.kind } : null
+    case 'look': return int(m.kind, 0, 3) && int(m.hat, 0, HAT_COUNT - 1) ? { k: 'look', kind: m.kind, hat: m.hat } : null
     case 'emote': return int(m.e, 0, 3) ? { k: 'emote', e: m.e } : null
     case 'vote': return { k: 'vote' }
     case 'ping': return num(m.at, 0, 1e15) ? { k: 'ping', at: m.at } : null
@@ -104,6 +109,8 @@ export class SnapBuffer {
     this.snaps.push(v)
     if (this.snaps.length > 30) this.snaps.shift()
   }
+
+  latest(): View | null { return this.snaps[this.snaps.length - 1] ?? null }
 
   sample(now: number): View | null {
     if (!this.snaps.length || this.offset === null) return null

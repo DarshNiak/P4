@@ -17,7 +17,7 @@ describe('protocol', () => {
   })
   it('rejects malformed messages', () => {
     for (const bad of [null, 5, {}, { k: 'input', n: 1, dir: 'x', toot: true, mega: false },
-      { k: 'input', n: 1, dir: NaN, toot: true, mega: false }, { k: 'kind', kind: 9 }, { k: 'emote', e: 1.5 }]) {
+      { k: 'input', n: 1, dir: NaN, toot: true, mega: false }, { k: 'look', kind: 9, hat: 0 }, { k: 'look', kind: 1, hat: 99 }, { k: 'emote', e: 1.5 }]) {
       expect(parseClient(bad)).toBeNull()
     }
     expect(unpackView([1, 2])).toBeNull()

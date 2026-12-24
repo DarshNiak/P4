@@ -2,7 +2,7 @@ import type { JsonValue } from '@trystero-p2p/core/types'
 
 /** The only thing the game knows about networking. Swap this to change provider. */
 export interface Transport {
-  selfNote?: string
+  readonly self: string
   send(msg: JsonValue, to?: string): void
   onMessage(cb: (msg: unknown, from: string) => void): void
   onJoin(cb: (peer: string) => void): void
@@ -11,7 +11,7 @@ export interface Transport {
   leave(): void
 }
 
-const APP_ID = 'bean-voyage-darshniak-v1'
+const APP_ID = 'bean-voyage-darshniak-v2'
 
 /** WebRTC data channels, introduced to each other through free public Nostr relays. */
 export async function openRoom(code: string): Promise<Transport> {
@@ -19,7 +19,9 @@ export async function openRoom(code: string): Promise<Transport> {
   const urls = (import.meta.env.VITE_RELAYS as string | undefined)?.split(',')
   const room = joinRoom({ appId: APP_ID, password: code, ...(urls ? { relayConfig: { urls } } : {}) }, code)
   const action = room.makeAction<JsonValue>('m')
+  const self = (await room.getSelf()).peerId
   return {
+    self,
     send: (msg, to) => { action.send(msg, to ? { target: to } : undefined).catch(() => {}) },
     onMessage: (cb) => { action.onMessage((m, ctx) => cb(m, ctx.peerId)) },
     onJoin: (cb) => { room.onPeerJoin((c) => cb(c.peerId)) },

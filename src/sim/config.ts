@@ -25,6 +25,7 @@ export const CFG = {
   hotKnock: 7,
   hotGasLoss: 25,
   hotCooldown: 0.8,
+  shove: 6,
   fallDistance: 6,
   voteTime: 12,
 } as const

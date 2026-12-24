@@ -1,5 +1,5 @@
 import { CFG } from './sim/config'
-import { type Block, type Level, moverPose, zoneOn, zonePhase } from './sim/levels'
+import { type Block, type Level, critterPose, moverPose, zoneOn, zonePhase } from './sim/levels'
 import { BEAN_R, POT_SHAPE, SEATS, type View } from './sim/sim'
 
 export const BEANS = [
@@ -14,7 +14,11 @@ const THEMES = {
   sink: { back: '#3f6b70', shape: '#4b7b80', deep: '#345b60', solid: '#c98a4b', edge: '#8a5628' },
   drawer: { back: '#8a5a3c', shape: '#99684a', deep: '#774a30', solid: '#c9ced6', edge: '#7d8594' },
   stove: { back: '#5b3a52', shape: '#6b4760', deep: '#4a2d43', solid: '#4a4f5c', edge: '#262a35' },
+  fridge: { back: '#9cc7d4', shape: '#b2d7e1', deep: '#86b4c3', solid: '#e8f6fb', edge: '#6fa9c4' },
+  chimney: { back: '#6d3a31', shape: '#7e463a', deep: '#582c26', solid: '#9b8f86', edge: '#5b514c' },
+  roof: { back: '#e79a6b', shape: '#f0b184', deep: '#d98459', solid: '#fdf1e4', edge: '#c9a9b4' },
 }
+export interface Person { name: string; hat: number }
 export const EMOTES = ['UP!', '← LEFT', 'RIGHT →', 'OOPS!']
 
 interface Puff { x: number; y: number; vx: number; vy: number; r: number; life: number; max: number; c: string }
@@ -78,6 +82,41 @@ export function drawBean(c: Ctx, kind: number, r: number, o: { gas?: number; too
   c.restore()
 }
 
+/** Hats sit on the crown of the bean; r is the bean radius, up is negative. */
+export function drawHat(c: Ctx, hat: number, kind: number, r: number): void {
+  if (!hat) return
+  c.save()
+  c.translate(kind === 2 ? r * 0.2 : 0, -r * [0.85, 0.66, 0.85, 1.2][kind])
+  c.scale(r, r)
+  c.lineJoin = c.lineCap = 'round'
+  const shape = (fill: string, path: () => void) => {
+    c.beginPath(); path()
+    c.lineWidth = 0.26; c.strokeStyle = CREAM; c.stroke()
+    c.fillStyle = fill; c.fill()
+  }
+  if (hat === 1) shape('#f6b13d', () => { c.moveTo(-0.55, 0.1); c.lineTo(-0.7, -0.6); c.lineTo(-0.28, -0.25); c.lineTo(0, -0.75); c.lineTo(0.28, -0.25); c.lineTo(0.7, -0.6); c.lineTo(0.55, 0.1); c.closePath() })
+  else if (hat === 2) {
+    c.beginPath(); c.arc(0.62, -0.3, 0.2, 0, 7); c.lineWidth = 0.14; c.strokeStyle = '#4f86a8'; c.stroke()
+    shape('#8ec3dc', () => { c.moveTo(-0.4, -0.65); c.lineTo(0.4, -0.65); c.quadraticCurveTo(0.62, -0.1, 0.62, 0.1); c.lineTo(-0.62, 0.1); c.quadraticCurveTo(-0.62, -0.1, -0.4, -0.65) })
+  } else if (hat === 3) {
+    shape('#e2382f', () => { c.moveTo(-0.5, 0.1); c.quadraticCurveTo(-0.5, -0.75, 0.45, -1.05); c.quadraticCurveTo(0.2, -0.6, 0.5, 0.1); c.closePath() })
+    c.strokeStyle = '#4f8a3a'; c.lineWidth = 0.2; c.beginPath(); c.moveTo(-0.5, 0.08); c.lineTo(0.5, 0.08); c.stroke()
+  } else if (hat === 4) {
+    shape('#c96a9b', () => { c.moveTo(-0.65, 0.15); c.bezierCurveTo(-0.7, -1, 0.7, -1, 0.65, 0.15); c.closePath() })
+    c.fillStyle = CREAM; c.fillRect(-0.6, -0.15, 1.2, 0.14)
+    c.beginPath(); c.arc(0, -0.78, 0.2, 0, 7); c.fill()
+  } else if (hat === 5) {
+    shape('#aab3c2', () => { c.arc(0, 0, 0.72, Math.PI, 0); c.closePath() })
+    c.fillStyle = '#5c6575'
+    for (const [x, y] of [[-0.35, -0.2], [0, -0.2], [0.35, -0.2], [-0.18, -0.45], [0.18, -0.45]]) { c.beginPath(); c.arc(x, y, 0.07, 0, 7); c.fill() }
+  } else {
+    c.strokeStyle = INK; c.lineWidth = 0.12
+    c.beginPath(); c.moveTo(0, 0.1); c.lineTo(0, -0.5); c.moveTo(-0.6, -0.25); c.lineTo(0.6, -0.25); c.stroke()
+    shape('#d98324', () => { c.moveTo(-0.65, -0.95); c.lineTo(-0.2, -0.65); c.lineTo(0.2, -1.05); c.lineTo(0.62, -0.8); c.lineTo(0.3, -0.72); c.quadraticCurveTo(0.1, -0.4, -0.3, -0.48); c.closePath() })
+  }
+  c.restore()
+}
+
 export class Renderer {
   reduced = false
   private c: Ctx
@@ -89,6 +128,7 @@ export class Renderer {
   private scale = 1
   private emotes: { slot: number; e: number; until: number }[] = []
   private clock = 0
+  private snapCam = true
 
   constructor(private canvas: HTMLCanvasElement) {
     this.c = canvas.getContext('2d', { alpha: false })!
@@ -105,7 +145,7 @@ export class Renderer {
     this.scale = this.canvas.width / CFG.worldWidth
   }
 
-  begin(level: Level): void { this.puffs = []; this.emotes = []; this.camY = level.start[1] + 4; this.shake = 0 }
+  begin(level: Level): void { this.puffs = []; this.emotes = []; this.camY = level.start[1] + 4; this.snapCam = true; this.shake = 0 }
   bump(amount: number): void { if (!this.reduced) this.shake = Math.min(1, this.shake + amount) }
   emote(slot: number, e: number): void {
     this.emotes = this.emotes.filter((q) => q.slot !== slot)
@@ -132,13 +172,14 @@ export class Renderer {
     }
   }
 
-  draw(level: Level, v: View, dt: number, mySlot: number, names: Map<number, string>, title = false): void {
+  draw(level: Level, v: View, dt: number, mySlot: number, people: Map<number, Person>, title = false): void {
     this.clock += dt
     const c = this.c, S = this.scale
     const viewH = this.canvas.height / S
     // The pot rides at 60% down the screen: more view of what is coming, clear of thumbs.
     const target = title ? v.y - viewH * 0.36 : Math.max(viewH * 0.36, v.y + viewH * 0.1)
-    this.camY += (target - this.camY) * (Math.abs(target - this.camY) > 25 ? 1 : 1 - Math.exp(-dt * 7))
+    this.camY += (target - this.camY) * (this.snapCam || Math.abs(target - this.camY) > 25 ? 1 : 1 - Math.exp(-dt * 7))
+    this.snapCam = false
     this.shake = Math.max(0, this.shake - dt * 2.5)
     const jx = (Math.random() - 0.5) * this.shake * 0.35, jy = (Math.random() - 0.5) * this.shake * 0.35
 
@@ -155,10 +196,11 @@ export class Renderer {
     for (const f of level.flames) if (seen(f.y, f.h)) this.flame(f, v.t)
     for (const b of level.blocks) if (seen(b.y, b.h + b.w * 0.3)) this.block(b, b.x, b.y, b.a ?? 0, level.theme, false)
     for (const m of level.movers) {
-      if (!seen(m.y, m.w)) continue
+      if (!seen(m.y, m.w * 1.5)) continue
       const p = moverPose(m, v.t)
       this.block(m, p.x, p.y, p.a, level.theme, true)
     }
+    for (const q of level.critters ?? []) if (seen(q.y, Math.abs(q.dy ?? 0) + 1)) this.critter(q, v.t)
     c.fillStyle = THEMES[level.theme].edge
     c.fillRect(-1, -3, 12, 3)
     c.fillStyle = CREAM
@@ -192,10 +234,11 @@ export class Renderer {
       drawBean(c, b.kind, BEAN_R, {
         ...b, lookX: Math.cos(b.dir + -v.a), lookY: -Math.sin(b.dir - v.a), blink: (this.clock + b.kind * 0.7) % 3.4 < 0.12,
       })
+      drawHat(c, people.get(b.slot)?.hat ?? 0, b.kind, BEAN_R)
       c.restore()
       this.gauge(x, y, b.gas, b.slot === mySlot)
     })
-    this.labels(v, mySlot, names)
+    this.labels(v, mySlot, people)
     c.restore()
   }
 
@@ -233,6 +276,27 @@ export class Renderer {
           c.ellipse(odd ? 3 : 7, y + 3, 1 + k * 0.8, 0.4 + k * 0.45, 0, 0, 7)
           c.stroke()
         }
+      } else if (level.theme === 'fridge') {
+        c.strokeStyle = th.shape
+        c.lineWidth = 0.18
+        for (let k = 0; k < 6; k++) { c.beginPath(); c.moveTo(0, y + k); c.lineTo(10, y + k); c.stroke() }
+        c.fillStyle = th.deep
+        c.beginPath()
+        if (odd) c.roundRect(1.2, y + 0.2, 1.8, 3.4, 0.5)
+        else { c.ellipse(7.4, y + 1.1, 1.7, 0.9, 0, 0, 7) }
+        c.fill()
+      } else if (level.theme === 'chimney') {
+        for (let row = 0; row < 6; row++) for (let k = -1; k < 5; k++) {
+          c.fillStyle = (k * 3 + row * 5 + i) % 4 ? th.shape : th.deep
+          c.fillRect(k * 2.5 + (row & 1 ? 1.25 : 0), y + row, 2.36, 0.86)
+        }
+      } else if (level.theme === 'roof') {
+        c.fillStyle = odd ? th.shape : th.deep
+        const cx = odd ? 2.5 : 7.5
+        c.beginPath()
+        c.arc(cx - 1.4, y + 2, 0.8, 0, 7); c.arc(cx, y + 2.4, 1.25, 0, 7); c.arc(cx + 1.5, y + 2, 0.7, 0, 7)
+        c.fill()
+        c.fillRect(cx - 1.4, y + 1.2, 2.9, 1)
       } else {
         for (let k = 0; k < 4; k++) {
           c.fillStyle = (k + i) & 1 ? th.shape : th.deep
@@ -303,14 +367,76 @@ export class Renderer {
   private steam(s: Level['steam'][number], t: number): void {
     const c = this.c, on = zoneOn(s, t)
     c.fillStyle = CREAM
+    if (s.fx) {
+      // Wind: streaks that run the way it pushes.
+      const way = Math.sign(s.fx)
+      c.strokeStyle = CREAM
+      c.lineWidth = 0.12
+      c.lineCap = 'round'
+      for (let i = 0; i < 8; i++) {
+        const k = (t * (on ? 0.9 : 0.12) + i * 0.37) % 1
+        const x = s.x + way * (k - 0.5) * s.w, y = s.y + ((i + 0.5) / 8) * s.h
+        c.globalAlpha = (on ? 0.6 : 0.12) * Math.sin(k * Math.PI)
+        c.beginPath()
+        c.moveTo(x - way * (on ? 1.3 : 0.5), y)
+        c.quadraticCurveTo(x - way * 0.4, y + 0.25, x, y)
+        c.stroke()
+      }
+      c.globalAlpha = 1
+      return
+    }
     for (let i = 0; i < 9; i++) {
-      const k = (t * (on ? 0.7 : 0.15) + i / 9) % 1
-      c.globalAlpha = (on ? 0.32 : 0.07) * (1 - k)
+      const age = (t * (on ? 0.7 : 0.15) + i / 9) % 1
+      const k = s.fy < 0 ? 1 - age : age
+      c.globalAlpha = (on ? 0.32 : 0.07) * (1 - age)
       c.beginPath()
       c.arc(s.x + Math.sin(i * 2.4 + t) * s.w * 0.3, s.y + k * s.h, 0.35 + k * 0.7, 0, 7)
       c.fill()
     }
     c.globalAlpha = 1
+  }
+
+  private critter(q: NonNullable<Level['critters']>[number], t: number): void {
+    const c = this.c, p = critterPose(q, t)
+    c.save()
+    c.translate(p.x, p.y)
+    c.lineJoin = 'round'
+    c.lineWidth = 0.2
+    c.strokeStyle = CREAM
+    if (q.kind === 'soot') {
+      c.rotate(t * 2)
+      c.beginPath()
+      for (let i = 0; i < 9; i++) {
+        const a = (i / 9) * Math.PI * 2, r = q.r * (i & 1 ? 0.9 : 1.2)
+        c.lineTo(Math.cos(a) * r, Math.sin(a) * r)
+      }
+      c.closePath()
+      c.stroke()
+      c.fillStyle = '#2d2628'
+      c.fill()
+    } else {
+      c.scale(p.vx < 0 ? -1 : 1, 1)
+      const flap = Math.sin(t * 9) * 0.45
+      c.beginPath()
+      c.ellipse(0, 0, 0.5, 0.33, 0.15, 0, 7)
+      c.moveTo(-0.4, 0); c.lineTo(-0.85, 0.2); c.lineTo(-0.8, -0.12); c.closePath()
+      c.stroke()
+      c.fillStyle = '#4d6f8f'
+      c.fill()
+      c.fillStyle = '#34506b'
+      c.beginPath()
+      c.moveTo(-0.25, 0.05); c.lineTo(0.2, 0.05); c.lineTo(-0.15, 0.1 + flap)
+      c.fill()
+      c.fillStyle = '#f6b13d'
+      c.beginPath()
+      c.moveTo(0.46, 0.14); c.lineTo(0.8, 0.02); c.lineTo(0.44, -0.08)
+      c.fill()
+      c.fillStyle = '#fff'
+      c.beginPath(); c.arc(0.25, 0.13, 0.11, 0, 7); c.fill()
+      c.fillStyle = INK
+      c.beginPath(); c.arc(0.28, 0.13, 0.055, 0, 7); c.fill()
+    }
+    c.restore()
   }
 
   private ladle(x: number, y: number, lit: boolean): void {
@@ -443,7 +569,7 @@ export class Renderer {
     c.restore()
   }
 
-  private labels(v: View, mySlot: number, names: Map<number, string>): void {
+  private labels(v: View, mySlot: number, people: Map<number, Person>): void {
     this.emotes = this.emotes.filter((e) => e.until > this.clock)
     const done = new Set<number>()
     v.beans.forEach((b, i) => {
@@ -453,7 +579,7 @@ export class Renderer {
       const e = this.emotes.find((q) => q.slot === b.slot)
       const cx = Math.min(8.6, Math.max(1.4, x))
       if (e) this.text(EMOTES[e.e], cx, y + 1.3, 0.5, INK, CREAM)
-      else if (names.size > 1) this.text(b.slot === mySlot ? 'YOU' : names.get(b.slot) ?? '', cx, y + 1, 0.32, CREAM)
+      else if (people.size > 1) this.text(b.slot === mySlot ? 'YOU' : people.get(b.slot)?.name ?? '', cx, y + (people.get(b.slot)?.hat ? 1.3 : 1.05), 0.32, CREAM)
     })
   }
 }

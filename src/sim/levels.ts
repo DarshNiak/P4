@@ -1,6 +1,10 @@
 import sink from '../levels/sink.json'
 import drawer from '../levels/drawer.json'
 import stovetop from '../levels/stovetop.json'
+import fridge from '../levels/fridge.json'
+import chimney from '../levels/chimney.json'
+import roof from '../levels/roof.json'
+import { makeDaily } from './daily'
 
 /** Centre-based rectangle. Movers slide by (dx, dy) or spin (rad/s). */
 export interface Block {
@@ -9,23 +13,46 @@ export interface Block {
   slip?: boolean
   dx?: number; dy?: number; period?: number; phase?: number
   spin?: number
+  /** Swing amplitude in radians. With `hinge`, x/y is the pivot and the centre sits this far along. */
+  swing?: number; hinge?: number
 }
 /** Zone anchored at its bottom centre. */
 export interface Zone { x: number; y: number; w: number; h: number; period: number; on: number; phase?: number }
 export interface Steam extends Zone { fx: number; fy: number }
+/** Soot drops `dy` and starts again; birds glide side to side by `dx`. Both just shove the pot. */
+export interface Critter { kind: 'soot' | 'bird'; x: number; y: number; r: number; dx?: number; dy?: number; period: number; phase?: number }
 export interface Level {
-  id: string; name: string; hint: string; theme: 'sink' | 'drawer' | 'stove'
+  id: string; name: string; hint: string; theme: 'sink' | 'drawer' | 'stove' | 'fridge' | 'chimney' | 'roof'
   start: [number, number]; exit: number
-  blocks: Block[]; movers: Block[]; flames: Zone[]; steam: Steam[]
+  blocks: Block[]; movers: Block[]; flames: Zone[]; steam: Steam[]; critters?: Critter[]
   checkpoints: [number, number][]; peppers: [number, number][]
 }
 
-export const LEVELS = [sink, drawer, stovetop] as unknown as Level[]
+export const LEVELS = [sink, drawer, stovetop, fridge, chimney, roof] as unknown as Level[]
+
+const dailies = new Map<number, Level>()
+/** Small numbers are the built-in climbs; a date such as 20261224 is that day's pot. */
+export function getLevel(n: number): Level | null {
+  if (LEVELS[n]) return LEVELS[n]
+  if (!isDaily(n)) return null
+  if (!dailies.has(n)) dailies.set(n, makeDaily(n))
+  return dailies.get(n)!
+}
+export const isDaily = (n: number) => Number.isInteger(n) && n > 20260000 && n < 21000000
+export const today = (d = new Date()) => d.getUTCFullYear() * 10000 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate()
 
 /** Movers are pure functions of time, so they never need to be sent over the network. */
 export function moverPose(m: Block, t: number): { x: number; y: number; a: number } {
   const s = m.period ? Math.sin(((t / m.period) + (m.phase ?? 0)) * Math.PI * 2) : 0
-  return { x: m.x + (m.dx ?? 0) * s, y: m.y + (m.dy ?? 0) * s, a: (m.a ?? 0) + (m.spin ?? 0) * t }
+  const a = (m.a ?? 0) + (m.spin ?? 0) * t + (m.swing ?? 0) * s
+  const h = m.hinge ?? 0
+  return { x: m.x + (m.dx ?? 0) * s + Math.cos(a) * h, y: m.y + (m.dy ?? 0) * s + Math.sin(a) * h, a }
+}
+
+export function critterPose(c: Critter, t: number): { x: number; y: number; vx: number } {
+  const k = (((t / c.period + (c.phase ?? 0)) % 1) + 1) % 1
+  if (c.kind === 'soot') return { x: c.x, y: c.y - (c.dy ?? 0) * k, vx: 0 }
+  return { x: c.x + (c.dx ?? 0) * Math.sin(k * Math.PI * 2), y: c.y + Math.sin(k * Math.PI * 4) * 0.4, vx: Math.cos(k * Math.PI * 2) }
 }
 
 export const zonePhase = (z: Zone, t: number) => (((t / z.period + (z.phase ?? 0)) % 1) + 1) % 1
