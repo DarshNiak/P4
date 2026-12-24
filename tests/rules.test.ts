@@ -35,6 +35,18 @@ describe('rules', () => {
     expect(s.beans[0].burst).toBe(1)
     expect(s.beans[0].gas).toBeCloseTo(CFG.gasMax - CFG.megaGas, 0)
   })
+  it('gives a struggling team longer-lasting gas until the next ladle', () => {
+    const spend = (falls: number) => {
+      const s = new Sim(LEVELS[0], team(2), false)
+      for (let i = 0; i < falls; i++) {
+        s.pot.setPosition({ x: 5, y: 12 }); s.step()
+        s.pot.setPosition({ x: 5, y: 1 }); s.step()
+      }
+      run(s, 2); s.setInput(0, UP); run(s, 1)
+      return CFG.gasMax - s.beans[0].gas
+    }
+    expect(spend(3)).toBeLessThan(spend(2) * 0.8)
+  })
   it('needs a majority to respawn', () => {
     const s = new Sim(LEVELS[0], team(3), false)
     s.checkpoint = 0

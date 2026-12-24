@@ -8,6 +8,7 @@ import type { Results } from './net/protocol'
 import { type Transport, cleanCode, newCode, openRoom } from './net/transport'
 import { HATS, earned } from './hats'
 import { BEANS, EMOTES, Renderer, drawBean, drawHat } from './render'
+import { CFG } from './sim/config'
 import { LEVELS, getLevel, isDaily, today } from './sim/levels'
 import type { View } from './sim/sim'
 
@@ -87,6 +88,8 @@ let flash = { text: '', until: 0 }
 let attempt = 0
 
 const solo = () => game instanceof Host && game.solo
+/** Players who skipped the name box go by their bean's name, so awards still make sense. */
+const nameOf = (p: { name: string; kind: number }) => p.name === 'Bean' ? BEANS[p.kind & 3].name : p.name
 const levelOf = (g: Game) => getLevel(g.level)!
 const clearHash = () => history.replaceState(null, '', location.pathname + location.search)
 const wantedLevel = (): number => Math.max(0, LEVELS.findIndex((l) => !save.best[l.id]))
@@ -206,6 +209,8 @@ function settings(back: () => void): void {
     el('h2', {}, 'Settings'),
     el('div', { class: 'card' }, el('label', { class: 'set' }, 'Volume', vol), check('Toot sounds', 'toots'),
       check('Music', 'music'), check('Reduce motion', 'reduced'), check('Left-handed buttons', 'left')),
+    el('div', { class: 'card fine' }, el('p', {}, 'Bean Voyage is an original game. It uses open-source libraries: ',
+      el('a', { href: './licenses.txt', target: '_blank', rel: 'noopener' }, 'licences'), '.')),
     btn('Done', back),
   )
 }
@@ -263,7 +268,7 @@ function lobby(): void {
     share,
     el('div', { class: 'card' },
       el('ul', { class: 'players' }, ...g.players.map((p) => el('li', {},
-        el('span', {}, `${p.name}${p.slot === g.mySlot ? ' (you)' : ''}`),
+        el('span', {}, `${nameOf(p)}${p.slot === g.mySlot ? ' (you)' : ''}`),
         el('span', {}, !p.online ? 'Reconnecting…' : p.host ? 'Host' : p.ready ? 'Ready' : 'Not ready')))),
       beanPicker(me?.kind ?? 0, taken, save.hat, (k) => { save.kind = k; persist(); g.setLook(k, save.hat) }),
       ...(save.hats.length ? [hatPicker((h) => { save.hat = h; persist(); g.setLook(me?.kind ?? save.kind, h) })] : [])),
@@ -271,7 +276,7 @@ function lobby(): void {
   if (g instanceof Host) {
     items.push(
       btn(`Level: ${level.name}`, () => g.setLevel(isDaily(g.level) ? 0 : g.level + 1 < LEVELS.length ? g.level + 1 : today()), 'alt'),
-      btn(waiting.length ? `Waiting for ${waiting[0].name}` : g.players.length > 1 ? 'Start' : 'Start alone', () => g.start(), '', waiting.length > 0))
+      btn(waiting.length ? `Waiting for ${nameOf(waiting[0])}` : g.players.length > 1 ? 'Start' : 'Start alone', () => g.start(), '', waiting.length > 0))
   } else {
     items.push(
       el('p', { class: 'lede' }, g.playing ? 'They are mid-climb. You join on the next one.' : `Next: ${level.name}`),
@@ -290,7 +295,7 @@ const AWARDS: [string, (s: Results['stats'][number]) => number][] = [
 function resultScreen(): void {
   const g = game!, r = results!, l = levelOf(g)
   const line = (a: string, b: string) => el('li', {}, el('span', {}, a), el('span', {}, b))
-  const who = (s: Results['stats'][number]) => solo() ? BEANS[s.kind & 3].name : g.players.find((p) => p.slot === s.slot)?.name ?? BEANS[s.kind & 3].name
+  const who = (s: Results['stats'][number]) => solo() ? BEANS[s.kind & 3].name : nameOf(g.players.find((p) => p.slot === s.slot) ?? { name: 'Bean', kind: s.kind })
   const awards = AWARDS.flatMap(([title, f]) => {
     const top = [...r.stats].sort((a, b) => f(b) - f(a))[0]
     return top && f(top) !== 0 ? [line(title, who(top))] : []
@@ -449,11 +454,16 @@ function drawHud(g: Game, v: View): void {
   else if (!v.beans.some((b) => b.slot === g.mySlot)) msg = 'Watching. You join on the next climb.'
   else if (v.votes) msg = `Back to the ladle? ${v.votes} of ${Math.floor(v.voters / 2) + 1} votes`
   else if (v.t < 7) msg = l.hint
+  else if (performance.now() < helpUntil) msg = 'Tricky bit! Your gas lasts longer until the next ladle.'
   setText(note, msg)
 }
 
 /** Sounds and shakes come from comparing frames, so host and guests share one path. */
+let fallsAt = 0
+let helpUntil = 0
 function react(prev: View, v: View): void {
+  if (v.checkpoint !== prev.checkpoint || v.t < 0.1) fallsAt = prev.falls
+  if (v.falls > prev.falls && v.falls - fallsAt === CFG.helpAfter) helpUntil = performance.now() + 5000
   if (v.peppers !== prev.peppers) { audio.pepper(); renderer.bump(0.2) }
   if (v.checkpoint > prev.checkpoint) audio.ladle()
   if (v.hits > prev.hits) { audio.hot(); renderer.bump(0.8); navigator.vibrate?.(60) }
@@ -482,7 +492,7 @@ function frame(now: number): void {
       if (jolt > 4.5 && jolt < 40) { audio.clang(Math.min(1, jolt / 12)); renderer.bump(jolt / 40) }
       speed = s
     }
-    renderer.draw(levelOf(g), v, dt, g.mySlot, new Map(g.players.map((p) => [p.slot, p])))
+    renderer.draw(levelOf(g), v, dt, g.mySlot, new Map(g.players.map((p) => [p.slot, { name: nameOf(p), hat: p.hat }])))
     audio.toots(running ? v : null)
     audio.music(running ? v.y / levelOf(g).exit : null)
     if (g.playing) drawHud(g, v)
@@ -505,6 +515,8 @@ document.addEventListener('visibilitychange', () => {
   else if (game?.playing) keepAwake(true)
 })
 addEventListener('pagehide', () => { game?.leave() })
+
+if (import.meta.env.VITE_TEST) Object.assign(window, { warp: (x: number, y: number) => { if (game instanceof Host) game.warp(x, y) } })
 
 // ---------- go ----------
 const linked = cleanCode(location.hash.slice(1))

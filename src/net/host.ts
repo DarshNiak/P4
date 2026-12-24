@@ -233,6 +233,11 @@ export class Host implements Game {
     this.sync()
   }
 
+  /** Test builds only: lets a browser test skip to an interesting height. */
+  warp(x: number, y: number): void {
+    if (import.meta.env.VITE_TEST) this.sim?.pot.setTransform({ x, y }, 0)
+  }
+
   leave(): void {
     this.broadcast({ k: 'bye' })
     // Give the goodbye a moment to go out before closing the channels.

@@ -48,6 +48,7 @@ export class Sim {
   private votes = new Map<number, number>()
   private hotUntil = 0
   private peak = 0
+  private fallsHere = 0
 
   constructor(readonly level: Level, beans: BeanSpec[], solo: boolean) {
     this.solo = solo
@@ -194,7 +195,7 @@ export class Sim {
 
       b.tooting = inp.toot && b.gas > 0 && b.charge === 0
       if (b.tooting) {
-        b.gas = Math.max(0, b.gas - CFG.gasDrain * dt)
+        b.gas = Math.max(0, b.gas - CFG.gasDrain * (this.fallsHere >= CFG.helpAfter ? CFG.helpDrain : 1) * dt)
         b.rest = 0
         b.tootTime += dt
         pot.applyForce(new Vec2(dx * force, dy * force), pot.getWorldCenter().clone().add(arm), true)
@@ -253,10 +254,10 @@ export class Sim {
     })
     // Reaching a ladle's height is enough; flying past one should never cost progress.
     this.level.checkpoints.forEach(([, y], i) => {
-      if (i > this.checkpoint && p.y > y - 0.4) this.checkpoint = i
+      if (i > this.checkpoint && p.y > y - 0.4) { this.checkpoint = i; this.fallsHere = 0 }
     })
     if (p.y > this.peak) this.peak = p.y
-    else if (this.peak - p.y > CFG.fallDistance) { this.falls++; this.peak = p.y }
+    else if (this.peak - p.y > CFG.fallDistance) { this.falls++; this.fallsHere++; this.peak = p.y }
     if (p.y > this.level.exit) this.done = true
   }
 

@@ -46,6 +46,7 @@ The game shares only a broad genre with Fart Together on Steam: co-op physics co
 - **Mega toot:** a full 1 s charge spends 50 gas on one strong burst.
 - **Pepper:** fills the whole team's gas and boosts thrust by 50% for 3 s.
 - **Checkpoint:** reaching a ladle's height saves progress. Any player can call a respawn vote; a majority passes, and a solo player respawns at once.
+- **Help when stuck:** after three big falls without a new ladle, gas drains 28% slower until the next one.
 - There are no lives. Failure costs height and time only.
 
 All numbers are starting values, held in one config file for tuning.
@@ -142,7 +143,7 @@ Home → Create or Join → Lobby (code, share link, QR, bean picker, ready) →
 If the chosen library exposes only reliable channels, drop stale messages by sequence number and test the result on mobile data before Milestone 2 closes.
 
 - Physics runs at a fixed 60 Hz on the host.
-- Clients render about 100 ms behind and interpolate. Their own puff, sound and bean animation play instantly to hide delay.
+- Clients render 100 to 280 ms behind, adapting to network jitter, and coast for up to 150 ms if data is late. Their own puff, sound and bean animation play instantly to hide delay.
 - The host validates message shape, range and rate, and ignores anything invalid.
 - Protocol version is checked on join; a mismatch asks the player to refresh.
 
@@ -205,17 +206,27 @@ No accounts, analytics or cookies. Nicknames are limited to 12 characters, rende
 
 Prove 1 and 2 before making art. Flight feel and connectivity are the largest risks.
 
-## 10. v1 acceptance checklist
+## 10. Launch checklist
 
-- [ ] The site loads from the GitHub Pages URL with no failed requests.
-- [ ] A shared link puts a friend in the lobby in two taps or fewer.
+Checked by automated browsers (`npm run e2e`, `npm run e2e:launch`):
+
+- [x] The site loads with no failed requests.
+- [x] A shared link puts a friend in the lobby in two taps or fewer.
+- [x] Four connected browsers finish a level together and agree on time, falls and peppers.
+- [x] Every menu, lobby and results screen works at 320 × 568 and 430 × 932 without clipping.
+- [x] Losing a player does not end the game; losing the host hands over to the next player.
+- [x] An unanswered room gives a helpful error within 15 s.
+- [x] Solo play works after load with the network off.
+- [x] Every asset is original; library licences ship in `licenses.txt`.
+- [x] Under 15 KB/s per player.
+
+Needs people and real devices:
+
+- [x] Two phones play together (confirmed by the owner).
 - [ ] Four devices, at least two of them phones, finish a level together.
-- [ ] All devices agree on checkpoints, peppers and finish time.
-- [ ] Every screen works at 320 × 568 and 430 × 932 in portrait without clipping.
-- [ ] Losing a client does not end the game; losing the host shows a clear message.
-- [ ] A blocked connection gives a helpful error within 15 s.
-- [ ] Solo play works after load with the network off.
-- [ ] Every asset is original or has a recorded licence that permits use.
+- [ ] One phone on Wi-Fi and one on mobile data connect.
+- [ ] A 10-minute session stays smooth and cool on the oldest phone available.
+- [ ] iPhone Safari and Android Chrome both checked for sound, touch and screen dimming.
 
 ## 11. Risks
 
@@ -228,5 +239,5 @@ Prove 1 and 2 before making art. Flight feel and connectivity are the largest ri
 
 ## 12. Open questions
 
-1. Is the title Bean Voyage acceptable, subject to a name check?
+1. Keep the title Bean Voyage? A web search on 2026-12-24 found no game with this name, but it is registered for agricultural education in the US and for coffee in Australia. This was not a legal check.
 2. Is a third-party TURN service acceptable if too many players cannot connect?

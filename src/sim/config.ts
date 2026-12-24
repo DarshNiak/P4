@@ -25,7 +25,10 @@ export const CFG = {
   hotKnock: 7,
   hotGasLoss: 25,
   hotCooldown: 0.8,
-  shove: 6,
+  shove: 4.5,
   fallDistance: 6,
+  /** After this many big falls without a new ladle, gas lasts longer until the next one. */
+  helpAfter: 3,
+  helpDrain: 0.72,
   voteTime: 12,
 } as const

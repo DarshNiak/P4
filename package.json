@@ -5,10 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host",
-    "build": "tsc --noEmit && vite build",
+    "licenses": "node scripts/licenses.mjs",
+    "build": "node scripts/licenses.mjs && tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "e2e": "node e2e/online.mjs"
+    "e2e": "node e2e/online.mjs",
+    "e2e:launch": "node e2e/launch.mjs"
   },
   "dependencies": {
     "planck": "^1.4.2",

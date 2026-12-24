@@ -92,12 +92,18 @@ export function lerpView(a: View, b: View, k: number): View {
   return { ...b, t: mix(a.t, b.t, k), x: mix(a.x, b.x, k), y: mix(a.y, b.y, k), a: mix(a.a, b.a, k) }
 }
 
-/** Plays snapshots back slightly in the past so uneven arrival never shows. */
+/**
+ * Plays snapshots back slightly in the past so uneven arrival never shows.
+ * The delay widens on a jittery network and shrinks again when it calms down;
+ * if data still runs late, the pot coasts briefly rather than freezing.
+ */
 export class SnapBuffer {
+  static readonly COAST = 0.15
+  delay: number
   private snaps: View[] = []
   private lastN = -1
   private offset: number | null = null
-  constructor(private delay = 0.1) {}
+  constructor(private minDelay = 0.1, private maxDelay = 0.28) { this.delay = minDelay }
 
   push(n: number, v: View, now: number): void {
     if (n <= this.lastN) return
@@ -105,7 +111,12 @@ export class SnapBuffer {
     const off = now - v.t
     // Follow the fastest arrivals quickly and drift back slowly; jump after a pause.
     if (this.offset === null || Math.abs(off - this.offset) > 1) { this.offset = off; this.snaps = [] }
-    else this.offset += (off - this.offset) * (off < this.offset ? 0.3 : 0.02)
+    else {
+      const late = off - this.offset
+      const want = Math.min(this.maxDelay, Math.max(this.minDelay, late + 0.06))
+      this.delay += (want - this.delay) * (want > this.delay ? 0.25 : 0.01)
+      this.offset += late * (late < 0 ? 0.3 : 0.005)
+    }
     this.snaps.push(v)
     if (this.snaps.length > 30) this.snaps.shift()
   }
@@ -117,7 +128,11 @@ export class SnapBuffer {
     const t = now - this.offset - this.delay
     for (let i = this.snaps.length - 1; i > 0; i--) {
       const a = this.snaps[i - 1], b = this.snaps[i]
-      if (t >= b.t) return b
+      if (t >= b.t) {
+        const span = b.t - a.t
+        if (span <= 0 || b.done) return b
+        return lerpView(a, b, 1 + Math.min(t - b.t, SnapBuffer.COAST) / span)
+      }
       if (t >= a.t) return lerpView(a, b, (t - a.t) / Math.max(1e-6, b.t - a.t))
     }
     return this.snaps[0]
