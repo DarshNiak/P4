@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#2c1f2b">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="description" content="Up to four gassy beans, one flying soup pot. A co-op climbing game for your browser.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cellipse cx='16' cy='16' rx='13' ry='11' fill='%23d98b5f' stroke='%23fff4dc' stroke-width='3'/%3E%3Ccircle cx='12' cy='14' r='2'/%3E%3Ccircle cx='20' cy='14' r='2'/%3E%3C/svg%3E">
+  <title>Bean Voyage</title>
+  <script type="module" crossorigin src="./assets/index-BiW9pIqs.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/render-q8SKsxhR.js">
+  <link rel="stylesheet" crossorigin href="./assets/index-BSedTn3K.css">
+</head>
+<body>
+  <main id="stage">
+    <canvas id="view" aria-label="Game view"></canvas>
+    <div id="hud" hidden>
+      <div class="top">
+        <button id="menuBtn" aria-label="Menu">☰</button>
+        <div class="stats"><b id="height">0 m</b><span id="clock">0:00</span></div>
+        <div id="net"></div>
+      </div>
+      <div id="race" hidden></div>
+      <div id="progress"><i></i><i hidden></i></div>
+      <div id="count" aria-live="assertive"></div>
+      <div id="note" role="status"></div>
+      <div id="finger" hidden aria-hidden="true"><i></i></div>
+      <div class="bottom">
+        <div id="emotes" hidden></div>
+        <button id="emoteBtn" aria-label="Call out">💬</button>
+        <div id="dial" hidden aria-hidden="true"><b></b><i></i></div>
+        <button id="megaBtn">MEGA</button>
+        <button id="voteBtn" aria-label="Go back to the last ladle">↺</button>
+        <div id="tootBtn" hidden aria-hidden="true">TOOT</div>
+      </div>
+    </div>
+    <section id="screen"></section>
+  </main>
+  <div id="turn"><p>Turn me upright!</p><small>Bean Voyage plays in portrait.</small></div>
+</body>
+</html>
