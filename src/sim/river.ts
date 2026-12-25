@@ -12,9 +12,14 @@ export const FLOW = {
   drain: 24, refill: 40, refillDelay: 0.25,
   /** Radians per second round the tube, and how close two beans can stand. */
   run: 5, elbow: 0.62,
-  spinDamping: 1.8, inertia: 2.2, forkKnock: 6.5, whirlPull: 5.5, whirlSwirl: 4.5,
+  spinDamping: 1.8, inertia: 2.2, 
+  /** How far the fork tips stick out over the soup, a touch less than they look, and how long a burst lasts. */
+  forkReach: 1.15, popTime: 1.3,
+  whirlPull: 5.5, whirlSwirl: 4.5,
 }
 export const RIM = 1.3
+/** How high everyone is thrown, `t` seconds after the raft bursts. */
+export const airborne = (t: number) => Math.max(0, t * (FLOW.popTime - t) * 7)
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 /** Everyone starts at the back of the raft, shoulder to shoulder, ready to push off. */
 const behind = (i: number, n: number) => -Math.PI / 2 + (i - (n - 1) / 2) * 0.75
@@ -69,7 +74,7 @@ export class RiverSim extends Sim {
         const left = wrap(free(b, b.input.dir + up - spin) - b.at)
         b.at = wrap(b.at + Math.max(-FLOW.run * dt, Math.min(FLOW.run * dt, left)))
       }
-      b.tooting = b.input.toot && b.gas > 0 && !this.over
+      b.tooting = b.input.toot && b.gas > 0 && !this.over && !this.pop
       if (b.tooting) {
         b.gas = Math.max(0, b.gas - FLOW.drain * (this.fallsHere >= CFG.helpAfter ? CFG.helpDrain : 1) * dt)
         b.rest = 0
@@ -102,13 +107,21 @@ export class RiverSim extends Sim {
     this.beans.forEach((b, i) => { if (fresh || Number.isNaN(b.at)) b.at = wrap(behind(i, this.beans.length) + up) })
   }
 
-  protected forces(t: number): void {
+  protected forces(): void {
     const { pot, course: c } = this, p = pot.getPosition()
     let f = locate(c, p.x, p.y, this.fix.s)
     if (!this.over && Math.abs(f.d) > f.w + 0.6) f = locate(c, p.x, p.y)
     this.fix = f
     const out = Math.abs(f.d) - f.w, side = Math.sign(f.d) as -1 | 1
     const right = new Vec2(Math.sin(f.h), -Math.cos(f.h))
+    if (this.pop) {
+      // Nothing left to float on: hang here while the bits come down, then back to the ladle.
+      pot.setLinearVelocity(new Vec2(0, 0))
+      pot.setAngularVelocity(0)
+      this.pop += CFG.step
+      if (this.pop > FLOW.popTime) { this.falls++; this.fallsHere++; this.respawn() }
+      return
+    }
     if (this.over) {
       // Over the edge: carry on outwards until the splash.
       pot.setLinearVelocity(new Vec2(right.x * side * 6, right.y * side * 6))
@@ -121,13 +134,10 @@ export class RiverSim extends Sim {
     if (out > 0.6) { this.respawn(); return }
     const push = FLOW.damping * FLOW.current
     pot.applyForceToCenter(new Vec2(Math.cos(f.h) * push, Math.sin(f.h) * push), true)
-    if (edge?.kind === 'fork' && out > -FLOAT_R - 0.45 && t >= this.hotUntil) {
-      const v = pot.getLinearVelocity()
-      pot.setLinearVelocity(new Vec2(v.x * 0.3 - right.x * side * FLOW.forkKnock, v.y * 0.3 - right.y * side * FLOW.forkKnock))
-      pot.setAngularVelocity(side * 2.5)
-      for (const b of this.beans) b.gas = Math.max(0, b.gas - CFG.hotGasLoss)
-      this.hotUntil = t + CFG.hotCooldown
+    if ([-1, 1].some((q) => edgeAt(c, f.s, q)?.kind === 'fork' && f.d * q - f.w > -FLOAT_R - FLOW.forkReach)) {
+      this.pop = CFG.step
       this.hits++
+      return
     }
     for (const w of c.whirls) {
       const dx = w.x - p.x, dy = w.y - p.y, d = Math.hypot(dx, dy) || 1
@@ -141,6 +151,7 @@ export class RiverSim extends Sim {
 
   protected checkTriggers(): void {
     const p = this.pot.getPosition()
+    if (this.pop) return
     this.collect(p, FLOAT_R + 0.6)
     if (this.over) return
     const { s } = locate(this.course, p.x, p.y, this.fix.s)

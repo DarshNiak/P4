@@ -126,6 +126,8 @@ export class Audio {
   }
   /** Over the edge and into the picnic. */
   plop(): void { this.tone(900, 160, 0.5, 0.3, 'triangle'); this.tone(240, 520, 0.14, 0.4, 'sine', (this.ctx?.currentTime ?? 0) + 0.5); this.hiss(700, 0.35, 0.5, (this.ctx?.currentTime ?? 0) + 0.5) }
+  /** The doughnut bursts: a crack, then the air rushing out. */
+  pop(): void { const t = this.ctx?.currentTime ?? 0; this.hiss(1500, 0.14, 1); this.tone(420, 60, 0.18, 0.5, 'square'); this.tone(950, 170, 0.8, 0.18, 'sawtooth', t + 0.1); this.hiss(3000, 0.7, 0.35, t + 0.08) }
   tap(): void { this.tone(620, 820, 0.08, 0.22, 'triangle') }
   count(go: boolean): void { const f = go ? 880 : 440; this.tone(f, f, go ? 0.6 : 0.28, 0.42, 'triangle') }
   /** A deflating little sigh for the runners-up. */

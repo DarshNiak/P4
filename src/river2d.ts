@@ -1,7 +1,7 @@
 import { EMOTES, type Person, drawBean, drawHat } from './render'
 import { FLOAT_R, GAP, drop, heading, locate } from './sim/course'
 import { type Level, moverPose } from './sim/levels'
-import { RIM } from './sim/river'
+import { RIM, airborne } from './sim/river'
 import type { View } from './sim/sim'
 
 /** River Run without WebGL: the same course seen from straight above, always flowing up the screen. */
@@ -44,7 +44,7 @@ export function drawRiver(c: CanvasRenderingContext2D, level: Level, v: View, cl
     const p = course.samples[i]
     c.strokeStyle = e.kind === 'fork' ? '#8f9bb0' : '#ffc27d'
     c.lineWidth = e.kind === 'fork' ? 0.16 : 0.7
-    c.beginPath(); c.moveTo(...edge(p, e.side * (p.w + (e.kind === 'fork' ? 0.5 : 0.1)))); c.lineTo(...edge(p, e.side * (p.w + (e.kind === 'fork' ? -0.8 : 1.3)))); c.stroke()
+    c.beginPath(); c.moveTo(...edge(p, e.side * (p.w + (e.kind === 'fork' ? 0.5 : 0.1)))); c.lineTo(...edge(p, e.side * (p.w + (e.kind === 'fork' ? -1.35 : 1.3)))); c.stroke()
   }
   const disc = (x: number, y: number, r: number, fill: string) => { c.beginPath(); c.arc(x, y, r, 0, 7); c.fillStyle = fill; c.fill() }
   for (const w of course.whirls) {
@@ -76,15 +76,22 @@ export function drawRiver(c: CanvasRenderingContext2D, level: Level, v: View, cl
   level.peppers.forEach(([x, y], i) => { if (!(v.peppers & (1 << i))) { disc(x, y, 0.62, '#fff4dc'); disc(x, y, 0.46, '#e2382f') } })
 
   c.translate(v.x, v.y)
-  c.scale(Math.max(0.2, 1 - drop(course, f) * 0.06), Math.max(0.2, 1 - drop(course, f) * 0.06))
-  disc(0, 0, FLOAT_R, '#ff8fb4')
-  c.lineWidth = 0.16; c.strokeStyle = '#fff4dc'; c.stroke()
+  if (v.pop) for (let i = 0; i < 18; i++) {
+    const a = i * 2.4, d = 1 + v.pop * (2.5 + (i % 5))
+    disc(Math.cos(a) * d, Math.sin(a) * d, 0.45 * Math.max(0, 1 - v.pop / 1.3), i % 3 ? '#ff8fb4' : '#e3a45c')
+  }
+  const size = Math.max(0.2, 1 - drop(course, f) * 0.06) * (1 + airborne(v.pop) * 0.12)
+  c.scale(size, size)
+  if (!v.pop) {
+    disc(0, 0, FLOAT_R, '#ff8fb4')
+    c.lineWidth = 0.16; c.strokeStyle = '#fff4dc'; c.stroke()
+  }
   disc(0, 0, 0.95, v.boost > 0 ? '#ef6a4c' : '#5a6fa8')
   disc(0, 0, 0.75, '#f0a04b')
   const said = new Set<number>()
   v.beans.forEach((b) => {
     const out = v.a + b.at, seen = out + turn
-    if (b.slot === mySlot) {
+    if (b.slot === mySlot && !v.pop) {
       c.fillStyle = '#fffbe8'
       c.beginPath()
       for (const [far, off] of [[3.1, 0], [2.35, 0.5], [2.6, 0], [2.35, -0.5]]) c.lineTo(-Math.cos(out) * far - Math.sin(out) * off, -Math.sin(out) * far + Math.cos(out) * off)

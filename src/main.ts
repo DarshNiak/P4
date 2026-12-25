@@ -235,7 +235,7 @@ function howTo(): void {
       p('Mega:', 'hold the button for a second, then let go for one big blast.'),
       p('Solo', 'gives you two beans. One thumb moves both; two thumbs drive one each.'),
       p('Peppers', 'fill everyone’s gas and add power. Ladles save your place.'),
-      p('River Run', 'has its own controls. Slide round the ring to run round the tube, and hold TOOT to shoot away from your back. Stand left to go right. Mind the forks, and the edges with no crust!'),
+      p('River Run', 'has its own controls. Slide round the ring to run round the tube, and hold TOOT to shoot away from your back. Stand left to go right. Forks burst the doughnut and edges with no crust tip you off. Either way, it is back to the last ladle!'),
       p('Pot Race:', 'in a room, split into two teams and race to the top. The see-through pot is the other team. Best of three wins.'),
       p('↺', 'returns the pot to the last ladle. With friends, most of you must press it.')),
     el('div', { class: 'card fine' }, el('p', {}, 'Keyboard: arrows or WASD to fly, Shift for mega, 1–4 to call out. On the river, arrows run round the tube and Space toots.')),
@@ -601,6 +601,7 @@ function drawHud(g: Game, v: View): void {
   }
   let msg = ''
   if (performance.now() < flash.until) msg = flash.text
+  else if (v.pop) msg = 'POP! Forks and doughnuts do not mix.'
   else if (practice) {
     if (practice.update(v)) { audio.ladle(); navigator.vibrate?.(20) }
     const s = practice.now
@@ -632,8 +633,9 @@ function react(prev: View, v: View): void {
   if (v.falls > prev.falls && v.falls - fallsAt === CFG.helpAfter) helpUntil = performance.now() + 5000
   if (v.peppers !== prev.peppers) { audio.pepper(); renderer.bump(0.2) }
   if (v.checkpoint > prev.checkpoint) audio.ladle()
-  if (v.falls > prev.falls && game && levelOf(game).river) audio.plop()
-  if (v.hits > prev.hits) { audio.hot(); renderer.bump(0.8); navigator.vibrate?.(60) }
+  if (v.falls > prev.falls && !prev.pop && game && levelOf(game).river) audio.plop()
+  if (v.pop && !prev.pop) { audio.pop(); renderer.bump(1.1); navigator.vibrate?.([70, 40, 30]) }
+  else if (v.hits > prev.hits) { audio.hot(); renderer.bump(0.8); navigator.vibrate?.(60) }
   v.beans.forEach((b, i) => {
     const p = prev.beans[i]
     if (p && p.slot === b.slot && b.burst > p.burst) { audio.mega(); renderer.burst(v, i, b.dir, 26); renderer.bump(0.5); navigator.vibrate?.(35) }
@@ -670,7 +672,7 @@ function frame(now: number): void {
     renderer.draw(LEVELS[0], {
       t: demo, x: 5 + Math.sin(demo * 0.6) * 0.9, y: 26 + Math.sin(demo * 1.1) * 0.4, a: Math.sin(demo * 0.6) * 0.2,
       beans: [0, 1, 2, 3].map((i) => ({ slot: i, kind: i, gas: 100, dir: Math.PI / 2, toot: !save.reduced && Math.sin(demo * 2 + i * 1.7) > 0.2, charge: 0, burst: 0, at: 0 })),
-      peppers: 0, checkpoint: -1, falls: 0, boost: 0, votes: 0, voters: 0, hits: 0, done: false,
+      peppers: 0, checkpoint: -1, falls: 0, boost: 0, votes: 0, voters: 0, hits: 0, done: false, pop: 0,
     }, dt, -1, new Map(), true)
   }
 }

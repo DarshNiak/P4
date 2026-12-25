@@ -21,6 +21,8 @@ export interface View {
   beans: BeanView[]
   peppers: number; checkpoint: number; falls: number; boost: number
   votes: number; voters: number; hits: number; done: boolean
+  /** River Run only: seconds since the raft burst, or 0 while it is whole. */
+  pop: number
   /** In a race, the other team's pot. */
   rival?: View
 }
@@ -50,6 +52,7 @@ export class Sim {
   falls = 0
   boost = 0
   hits = 0
+  protected pop = 0
   done = false
   protected movers: Body[]
   protected solo: boolean
@@ -128,6 +131,7 @@ export class Sim {
     this.checkpoint = v.checkpoint
     this.falls = v.falls
     this.hits = v.hits
+    this.pop = v.pop
     this.boost = v.boost
     this.pot.setTransform(new Vec2(v.x, v.y), v.a)
     this.peak = v.y
@@ -171,6 +175,7 @@ export class Sim {
     for (const b of this.beans) { b.gas = CFG.gasMax; b.charge = 0 }
     this.votes.clear()
     this.peak = y
+    this.pop = 0
   }
 
   step(): void {
@@ -305,7 +310,7 @@ export class Sim {
         slot: b.slot, kind: b.kind, gas: b.gas, dir: b.input.dir, toot: b.tooting, charge: b.charge, burst: b.burst, at: b.at || 0,
       })),
       peppers: this.peppers, checkpoint: this.checkpoint, falls: this.falls, boost: this.boost,
-      votes: this.votes.size, voters: this.voters, hits: this.hits, done: this.done,
+      votes: this.votes.size, voters: this.voters, hits: this.hits, done: this.done, pop: this.pop,
     }
   }
 

@@ -88,6 +88,37 @@ describe('river rules', () => {
     expect(sim.falls).toBe(1)
     expect(along(sim.level, sim.view())).toBeLessThan(10)
   })
+  it('bursts on the forks, hangs a moment, then goes back to the last ladle', () => {
+    for (const side of [-1, 1]) {
+      const sim = start(), c = sim.level.river!, p = c.samples[266], d = side * (p.w - FLOAT_R - 1)
+      sim.checkpoint = 0
+      sim.pot.setPosition({ x: p.x + Math.sin(p.h) * d, y: p.y - Math.cos(p.h) * d })
+      ;(sim as unknown as { fix: { s: number } }).fix.s = 133
+      sim.setInput(0, { dir: 0, toot: true, mega: false })
+      sim.step(); sim.step()
+      expect(sim.view().pop).toBeGreaterThan(0)
+      expect(sim.view().beans[0].toot).toBe(false)
+      const heir = makeSim(RIVER_BASE + 2, sim.view().beans, false)
+      heir.restore(sim.view())
+      for (const q of [sim, heir]) {
+        let n = 0
+        while (q.view().pop && n < 200) { q.step(); n++ }
+        expect(n / 60).toBeCloseTo(1.3, 0)
+        const [x, y] = q.level.checkpoints[0], v = q.view()
+        expect(Math.hypot(v.x - x, v.y - y)).toBeLessThan(1)
+        expect([q.falls, q.hits]).toEqual([1, 1])
+      }
+    }
+  })
+  it('never puts you back within reach of a fork', () => {
+    for (let n = 0; n < RIVERS.length; n++) for (let g = -1; g < RIVERS[n].checkpoints.length; g++) {
+      const sim = makeSim(RIVER_BASE + n, [{ slot: 0, kind: 0 }], true)
+      sim.checkpoint = g
+      sim.respawn()
+      for (let i = 0; i < 120; i++) sim.step()
+      expect(sim.hits).toBe(0)
+    }
+  })
   it('rescues a pot that gets squeezed through a bank', () => {
     const sim = start(), p = sim.level.river!.samples[20]
     sim.pot.setPosition({ x: p.x + p.w + 1, y: p.y })

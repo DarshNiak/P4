@@ -6,7 +6,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { BEANS, EMOTES, type GameRenderer, type Person, type Quality } from '../render'
 import { type Level, zoneOn } from '../sim/levels'
 import { type Fix, drop, heading, locate } from '../sim/course'
-import { RIM } from '../sim/river'
+import { RIM, airborne } from '../sim/river'
 import { SEATS, type View } from '../sim/sim'
 import { Bean, makeHat } from './beans'
 import { Bubbles, Motes, Pool, Rings } from './fx'
@@ -438,7 +438,7 @@ export class Renderer3D implements GameRenderer {
   private drawRiver(level: Level, v: View, dt: number, mySlot: number, people: Map<number, Person>): void {
     const c = level.river!, calm = this.reduced, p = this.last
     const fix: Fix = locate(c, v.x, v.y), sink = drop(c, fix)
-    const live = !!p && dt > 0 && Math.hypot(v.x - p.x, v.y - p.y) < 3, k = Math.min(1, dt * 14)
+    const live = !!p && dt > 0 && !(p.pop && !v.pop) && Math.hypot(v.x - p.x, v.y - p.y) < 3, k = Math.min(1, dt * 14)
     const nx = live ? (v.x - p!.x) / dt : 0, ny = live ? (v.y - p!.y) / dt : 0
     const ax = nx - this.vx, ay = ny - this.vy
     this.vx += ax * k
@@ -449,9 +449,12 @@ export class Renderer3D implements GameRenderer {
     const speed = this.vx * fx + this.vy * fy, slide = this.vx * fy - this.vy * fx
     const pull = ax * fy - ay * fx
     if (live) this.riverCheer(level, v, p!)
+    if (p && v.pop && !p.pop) this.popFloat(v)
+    const air = airborne(v.pop) * (calm ? 0.4 : 1), fling = v.pop * (calm ? 0 : 1)
+    this.float.visible = !v.pop
     this.still = Math.hypot(this.vx, this.vy) < 0.3 ? this.still + dt : 0
 
-    this.rig.position.set(v.x, 0.16 - sink + (calm ? 0 : Math.sin(this.clock * 2.3) * 0.05), -v.y)
+    this.rig.position.set(v.x, 0.16 - sink + air + (calm ? 0 : Math.sin(this.clock * 2.3) * 0.05), -v.y)
     // Rock with the push, then turn; the order keeps the rocking level with the camera.
     const roll = calm ? 0 : THREE.MathUtils.clamp(-slide * 0.018 + Math.sin(this.clock * 1.7) * 0.02, -0.2, 0.2) - Math.sign(fix.d) * Math.min(1.2, sink * 0.14)
     const pitch = calm ? 0 : THREE.MathUtils.clamp(speed * 0.008, -0.1, 0.14)
@@ -472,15 +475,17 @@ export class Renderer3D implements GameRenderer {
       // Little hops while running; a bigger one over anybody in the way.
       const over = v.beans.reduce((h, o, j) => j === i ? h : Math.max(h, 1 - Math.abs(Math.atan2(Math.sin(o.at - b.at), Math.cos(o.at - b.at))) / 0.6), 0)
       const hop = Math.abs(run) * (Math.abs(Math.sin(this.clock * 13 + i)) * 0.22 + over * 0.8)
-      bean.root.position.set(Math.cos(b.at) * RIM, 1 + hop, -Math.sin(b.at) * RIM)
+      const far = RIM + fling * 0.9
+      bean.root.position.set(Math.cos(b.at) * far, 1 + hop + fling * (i % 2) * 0.5, -Math.sin(b.at) * far)
       // Faces the middle, back to the water, and turns to look where it is running.
-      bean.root.rotation.y = Math.atan2(-Math.cos(b.at), Math.sin(b.at)) + run * 1.1
+      bean.root.rotation.y = Math.atan2(-Math.cos(b.at), Math.sin(b.at)) + run * 1.1 + fling * 7
       bean.update(dt, {
-        gas: b.gas, toot: b.toot, charge: b.charge, dir: Math.PI / 2, tilt: 0, vx: slide, vy: sink > 0.1 ? -9 : speed * 0.35,
+        gas: b.gas, toot: b.toot, charge: b.charge, dir: Math.PI / 2, tilt: 0, vx: slide, vy: sink > 0.1 || v.pop ? -9 : speed * 0.35,
         asleep: false, clock: this.clock + i * 0.37, hat: people.get(b.slot)?.hat ?? 0,
       })
       const g = this.gauges[i], u = g.material.uniforms, [x, z] = this.riverSeat(v, i)
       g.position.set(x, 1.18 - sink, z)
+      g.visible = !v.pop
       g.scale.setScalar(1.35)
       g.quaternion.copy(this.cam.quaternion)
       u.gas.value += (b.gas / 100 - u.gas.value) * Math.min(1, dt * 16)
@@ -488,7 +493,7 @@ export class Renderer3D implements GameRenderer {
       if (b.toot && Math.random() < dt * 48) this.riverPuff(v, i, 1)
     })
     const mine = v.beans.find((b) => b.slot === mySlot)
-    this.pointer.visible = !!mine && sink === 0 && !v.done
+    this.pointer.visible = !!mine && sink === 0 && !v.pop && !v.done
     if (mine) {
       // On the soup ahead: where a toot would send the raft right now.
       const a = v.a + mine.at + Math.PI, far = 2.7 + (mine.toot ? 0.35 : 0) + (calm ? 0 : Math.sin(this.clock * 5) * 0.08)
@@ -500,7 +505,7 @@ export class Renderer3D implements GameRenderer {
     this.haunting(null, dt, people)
 
     this.world!.update(v.t, dt, this.clock, v.checkpoint, v.peppers, calm)
-    if (live && sink === 0 && Math.hypot(this.vx, this.vy) > 1.5 && this.clock - this.wakeAt > 0.13) {
+    if (live && sink === 0 && !v.pop && Math.hypot(this.vx, this.vy) > 1.5 && this.clock - this.wakeAt > 0.13) {
       this.wakeAt = this.clock
       this.wake.add(v.x - fx * 1.2, 0.06, -(v.y - fy * 1.2), 2.5, '#fff0d8', true, 1.5)
     }
@@ -537,6 +542,21 @@ export class Renderer3D implements GameRenderer {
     if (this.composer) this.composer.render(dt)
     else this.gl.render(this.scene, this.cam)
     this.last = v
+  }
+
+  /** Bang: torn icing, dough and sprinkles everywhere. */
+  private popFloat(v: View): void {
+    const hues = ['#ff8fb4', '#ff8fb4', '#e3a45c', '#fff4dc', '#ffd166', '#6cc5a1']
+    for (let i = 0; i < 46; i++) {
+      const a = i * 2.39996, s = 2 + Math.random() * 6, big = i < 20
+      this.crumbs.add({ x: v.x + Math.cos(a) * 1.3, y: 0.7, z: -v.y - Math.sin(a) * 1.3, vx: Math.cos(a) * s, vy: 4 + Math.random() * 6, vz: -Math.sin(a) * s,
+        r: big ? 0.22 + Math.random() * 0.2 : 0.06 + Math.random() * 0.06, life: 1.1 + Math.random() * 0.4 }, hues[i % (big ? 3 : 6)])
+    }
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * 6.283
+      this.puffs.add({ x: v.x + Math.cos(a), y: 0.7, z: -v.y + Math.sin(a), vx: Math.cos(a) * 7, vy: 1, vz: Math.sin(a) * 7, r: 0.3, life: 0.6 }, '#fff4e0')
+    }
+    this.rings.add(v.x, 0.5, -v.y, 6, '#ffffff', true, 0.45)
   }
 
   private riverCheer(level: Level, v: View, p: View): void {

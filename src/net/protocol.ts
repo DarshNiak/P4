@@ -1,7 +1,7 @@
 import type { JsonValue } from '@trystero-p2p/core/types'
 import type { BeanInput, Stats, View } from '../sim/sim'
 
-export const VERSION = 5
+export const VERSION = 6
 export const HAT_COUNT = 9
 export const MAX_PLAYERS = 4
 
@@ -72,22 +72,22 @@ const r = (v: number, p = 1000) => Math.round(v * p) / p
 
 /** Snapshots are flat number arrays: small on the wire and cheap to check. */
 export function packView(v: View): number[] {
-  const out = [r(v.t), r(v.x), r(v.y), r(v.a), v.peppers, v.checkpoint, v.falls, r(v.boost, 10), v.votes, v.voters, v.hits, v.done ? 1 : 0]
+  const out = [r(v.t), r(v.x), r(v.y), r(v.a), v.peppers, v.checkpoint, v.falls, r(v.boost, 10), v.votes, v.voters, v.hits, v.done ? 1 : 0, r(v.pop, 100)]
   for (const b of v.beans) out.push(b.slot, b.kind, Math.round(b.gas), r(b.dir, 100), b.toot ? 1 : 0, r(b.charge, 100), b.burst, r(b.at, 100))
   return out
 }
 
 export function unpackView(a: unknown): View | null {
-  if (!Array.isArray(a) || a.length < 12 || a.length > 12 + 32 || (a.length - 12) % 8 || !a.every((n) => Number.isFinite(n))) return null
+  if (!Array.isArray(a) || a.length < 13 || a.length > 13 + 32 || (a.length - 13) % 8 || !a.every((n) => Number.isFinite(n))) return null
   const beans = []
-  for (let i = 12; i < a.length; i += 8) {
+  for (let i = 13; i < a.length; i += 8) {
     beans.push({
       slot: a[i], kind: a[i + 1] & 3, gas: a[i + 2], dir: a[i + 3], toot: a[i + 4] === 1, charge: a[i + 5], burst: a[i + 6], at: a[i + 7],
     })
   }
   return {
     t: a[0], x: a[1], y: a[2], a: a[3], peppers: a[4], checkpoint: a[5], falls: a[6], boost: a[7],
-    votes: a[8], voters: a[9], hits: a[10], done: a[11] === 1, beans,
+    votes: a[8], voters: a[9], hits: a[10], done: a[11] === 1, pop: a[12], beans,
   }
 }
 
@@ -95,7 +95,7 @@ const mix = (a: number, b: number, k: number) => a + (b - a) * k
 
 export function lerpView(a: View, b: View, k: number): View {
   // A jump this large is a respawn, not motion.
-  if (Math.hypot(a.x - b.x, a.y - b.y) > 4) return b
+  if (Math.hypot(a.x - b.x, a.y - b.y) > 4 || a.pop && !b.pop) return b
   const rival = b.rival && (a.rival ? lerpView(a.rival, b.rival, k) : b.rival)
   // Beans on a raft run round it, so ease them along the shorter way.
   const beans = b.beans.map((q, i) => {
@@ -103,7 +103,7 @@ export function lerpView(a: View, b: View, k: number): View {
     if (!p || p.slot !== q.slot || p.at === q.at) return q
     return { ...q, at: p.at + Math.atan2(Math.sin(q.at - p.at), Math.cos(q.at - p.at)) * Math.min(1, k) }
   })
-  return { ...b, beans, rival, t: mix(a.t, b.t, k), x: mix(a.x, b.x, k), y: mix(a.y, b.y, k), a: mix(a.a, b.a, k) }
+  return { ...b, beans, rival, t: mix(a.t, b.t, k), x: mix(a.x, b.x, k), y: mix(a.y, b.y, k), a: mix(a.a, b.a, k), pop: a.pop && b.pop ? mix(a.pop, b.pop, k) : b.pop }
 }
 
 /**
