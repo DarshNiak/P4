@@ -6,12 +6,13 @@ import type { Game, GameEvents } from './net/game'
 import { Host } from './net/host'
 import { type Mode, type Results, TEAMS } from './net/protocol'
 import { type Transport, cleanCode, newCode, openRoom } from './net/transport'
+import { RIVER_LOOKS } from './looks'
 import { HATS, earned } from './hats'
-import { BEANS, EMOTES, type GameRenderer, type Quality, Renderer, drawBean, drawHat } from './render'
+import { BEANS, EMOTES, type GameRenderer, type Quality, Renderer, THEMES, drawBean, drawHat } from './render'
 import { CFG } from './sim/config'
 import { Practice, STEPS } from './practice'
 import { RIVERS, along, heading } from './sim/course'
-import { LEVELS, PRACTICE, RIVER_BASE, getLevel, isDaily, today } from './sim/levels'
+import { LEVELS, type Level, PRACTICE, RIVER_BASE, getLevel, isDaily, today } from './sim/levels'
 import type { View } from './sim/sim'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
@@ -116,7 +117,6 @@ const nameOf = (p: { name: string; kind: number }) => p.name === 'Bean' ? BEANS[
 const teamOf = (g: Game, slot = g.mySlot) => g.players.find((p) => p.slot === slot)?.team ?? 0
 const levelOf = (g: Game) => getLevel(g.level)!
 const clearHash = () => history.replaceState(null, '', location.pathname + location.search)
-const wantedLevel = (): number => Math.max(0, LEVELS.findIndex((l) => !save.best[l.id]))
 
 function goHome(): void {
   attempt++
@@ -202,6 +202,40 @@ function home(message = ''): void {
   )
 }
 
+/** A thumbnail of a level's colours: sky, land and soup. */
+function swatch(l: Level, text: string): HTMLElement {
+  const n = el('i', { class: 'swatch' }, text)
+  const R = l.river && RIVER_LOOKS[l.river.scene], T = THEMES[l.theme]
+  n.style.background = R ? `linear-gradient(170deg, ${R.sky} 32%, ${R.crust} 33% 44%, ${R.soup} 45%)` : `linear-gradient(170deg, ${T.shape} 55%, ${T.solid} 56%)`
+  return n
+}
+const place = (l: Level) => l.river ? RIVER_LOOKS[l.river.scene].place : l.hint
+
+/** The room's levels. Everybody sees the same map; only the host can choose from it. */
+function levelMap(g: Game): HTMLElement {
+  const river = g.mode === 'river', list = river ? RIVERS : LEVELS, base = river ? RIVER_BASE : 0, open = river ? g.open.river : g.open.climb
+  const tile = (n: number, kid: Kid, label: string, locked: boolean) => {
+    const b = el('button', { class: `tile${locked ? ' locked' : ''}`, disabled: locked || !(g instanceof Host), onclick: () => { audio.tap(); if (g instanceof Host) g.setLevel(n) } }, kid)
+    b.setAttribute('aria-label', label)
+    b.setAttribute('aria-pressed', String(n === g.level))
+    return b
+  }
+  const now = levelOf(g)
+  return el('div', { class: 'card' },
+    el('div', { class: 'map' }, ...list.map((l, i) => tile(base + i, swatch(l, i < open ? String(i + 1) : '🔒'), `Level ${i + 1}: ${l.name}${i < open ? '' : ', locked'}`, i >= open)),
+      ...(river ? [] : [tile(today(), el('i', { class: 'swatch day' }, 'Daily'), 'Daily Pot', false)])),
+    el('p', {}, el('b', {}, isDaily(g.level) ? 'Daily Pot' : `Level ${g.level - base + 1}: ${now.name}`), el('br'), place(now)),
+    el('p', { class: 'fine' }, open < list.length ? `Finish level ${open} together to unlock level ${open + 1}.` : 'Every level is unlocked!'))
+}
+
+/** Shown to the whole room when a finish opens something new. */
+function unlockCard(n: number): HTMLElement {
+  const l = getLevel(n)!, i = l.river ? n - RIVER_BASE : n
+  return el('div', { class: `card unlock${save.reduced ? ' calm' : ''}`, role: 'status' },
+    el('div', { class: 'scene' }, swatch(l, String(i + 1)), el('span', { class: 'lock' }, '🔒'), el('span', { class: 'lock off' }, '🔓')),
+    el('div', {}, el('b', {}, `Level ${i + 1} unlocked!`), el('p', { class: 'name' }, l.name), el('p', {}, place(l))))
+}
+
 let picked: 'climb' | 'river' = 'climb'
 function tabs(now: string, options: [string, string][], pick: (id: string) => void): HTMLElement {
   return el('div', { class: `row tabs n${options.length}` }, ...options.map(([id, label]) => {
@@ -218,7 +252,7 @@ function levelSelect(): void {
     el('p', { class: 'lede' }, river ? 'Ride the soup rapids in a doughnut.' : 'Fly the pot to the top.'),
     ...(river ? RIVERS : LEVELS).map((l, i) => {
       const b = btn('', () => startSolo(river ? RIVER_BASE + i : i), 'alt level')
-      b.append(l.name, el('small', {}, save.best[l.id] ? `Best ${time(save.best[l.id])}` : `${l.exit} m`))
+      b.append(swatch(l, String(i + 1)), el('span', {}, l.name), el('small', {}, save.best[l.id] ? `Best ${time(save.best[l.id])}` : `${l.exit} m`))
       return b
     }),
     btn('Back', () => home(), 'ghost'),
@@ -339,10 +373,11 @@ function lobby(): void {
     items.push(
       tabs(g.mode, [['climb', 'Climb'], ['river', 'River Run'], ['race', 'Pot Race']], (id) => g.setMode(id as Mode)),
       racing ? el('p', { class: 'lede' }, 'Best of three. A new course every round.')
-        : btn(`Level: ${level.name}`, () => g.setLevel(g.mode === 'river' ? RIVER_BASE + ((g.level - RIVER_BASE + 1) % RIVERS.length) : isDaily(g.level) ? 0 : g.level + 1 < LEVELS.length ? g.level + 1 : today()), 'alt'),
+        : levelMap(g),
       racing && !waiting.length ? btn(g.canStart ? 'Start race' : 'Each team needs a player', () => g.start(), 'go', !g.canStart)
         : btn(waiting.length ? `Waiting for ${nameOf(waiting[0])}` : g.players.length > 1 ? 'Start' : 'Start alone', () => g.start(), 'go', waiting.length > 0))
   } else {
+    if (!racing) items.push(levelMap(g))
     items.push(
       el('p', { class: 'lede' }, g.playing ? 'They have already set off. You join on the next one.' : racing ? 'Next: Pot Race, best of three' : `Next: ${level.name}`),
       btn(me?.ready ? 'Not ready' : 'Ready!', () => g.setReady(!me?.ready), me?.ready ? 'alt go' : 'go'))
@@ -391,13 +426,14 @@ function resultScreen(): void {
   })
   const items: Kid[] = [
     el('h2', {}, isDaily(g.level) ? 'Daily Pot done!' : `${l.name}: done!`),
+    ...(r.unlocked !== undefined ? [unlockCard(r.unlocked)] : []),
     ...(newHats.length ? [el('div', { class: 'card' }, el('p', {}, el('b', {}, 'New hat! '), newHats.map((h) => HATS[h].name).join(', ')))] : []),
     el('div', { class: 'card' }, el('ul', { class: 'results' }, line('Time', time(r.time)), line('Best', time(save.best[l.id] ?? r.time)),
       line('Big falls', String(r.falls)), line('Peppers', `${r.peppers} of ${l.peppers.length}`), ...awards)),
   ]
   if (g instanceof Host) {
     const next = isDaily(g.level) ? null : getLevel(g.level + 1)
-    if (next) items.push(btn(`Next: ${next.name}`, () => { g.level++; g.start() }))
+    if (next) items.push(btn(`Next: ${next.name}`, () => { g.setLevel(g.level + 1); g.start() }))
     items.push(btn(l.river ? 'Ride again' : 'Climb again', () => g.start(), 'alt'))
     if (!g.solo) items.push(btn('Back to lobby', () => backToLobby(g), 'alt'))
   } else items.push(el('p', { class: 'lede' }, 'The host picks what is next.'))
@@ -483,6 +519,7 @@ const events: GameEvents = {
     save.hats.push(...newHats)
     persist()
     resultScreen()
+    if (r.unlocked !== undefined) setTimeout(() => { audio.ladle(); navigator.vibrate?.(30) }, 900)
   },
   emote(slot, e) { renderer.emote(slot, e); audio.tap() },
   handover() { flash = { text: 'The host left. Finding a new one…', until: performance.now() + 8000 } },
@@ -526,7 +563,7 @@ async function createRoom(): Promise<void> {
     // The constructor reports the first lobby before `game` exists, so draw it here.
     const h = new Host(room, events, save.name, save.kind, save.hat)
     game = h
-    h.setLevel(wantedLevel())
+    lobby()
   } catch {
     if (mine === attempt) { goHome(); home('Could not open a room. Check your connection and try again.') }
   }

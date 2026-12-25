@@ -1,7 +1,7 @@
 import type { JsonValue } from '@trystero-p2p/core/types'
 import type { BeanInput, Stats, View } from '../sim/sim'
 
-export const VERSION = 6
+export const VERSION = 7
 export const HAT_COUNT = 9
 export const MAX_PLAYERS = 4
 
@@ -11,12 +11,21 @@ export const TEAMS = ['Blueberry', 'Raspberry'] as const
 /** Rounds needed to take the match. */
 export const WIN_AT = 2
 
+/** How many climbs and rivers a room has opened so far. Every room starts with one of each. */
+export interface Open { climb: number; river: number }
+export const parseOpen = (v: unknown): Open => {
+  const o = v as Partial<Open> | null, n = (x: unknown) => Math.min(50, Math.max(1, Math.floor(Number(x)) || 1))
+  return { climb: n(o?.climb), river: n(o?.river) }
+}
+
 /** What a guest needs to carry on as host. */
-export interface Handoff { mySlot: number; players: Player[]; level: number; round: number; epoch: number; mode: Mode; score: number[]; view: View | null }
-export interface Results { time: number; falls: number; peppers: number; hits: number; stats: Stats[]; race?: { winner: number; score: number[]; over: boolean; forfeit: boolean } }
+export interface Handoff { mySlot: number; players: Player[]; level: number; round: number; epoch: number; mode: Mode; score: number[]; open: Open; view: View | null }
+export interface Results { time: number; falls: number; peppers: number; hits: number; stats: Stats[]; race?: { winner: number; score: number[]; over: boolean; forfeit: boolean }
+  /** Rooms only: what is open now, and the level this finish has just unlocked. */
+  open?: Open; unlocked?: number }
 
 export type HostMsg =
-  | { k: 'lobby'; players: Player[]; level: number; you: number; playing: boolean; epoch: number; mode: Mode; score: number[] }
+  | { k: 'lobby'; players: Player[]; level: number; you: number; playing: boolean; epoch: number; mode: Mode; score: number[]; open: Open }
   | { k: 'start'; level: number; round: number; wait: number }
   | { k: 'snap'; n: number; r: number; v: number[]; g?: number[] }
   | { k: 'pause'; on: boolean }

@@ -1,7 +1,7 @@
 import { getLevel } from '../sim/levels'
 import { type BeanInput, type View, idleInput } from '../sim/sim'
 import type { Game, GameEvents } from './game'
-import { HAT_COUNT, parseMode, type ClientMsg, type HostMsg, type Mode, type Player, SnapBuffer, VERSION, toJson, unpackView } from './protocol'
+import { HAT_COUNT, parseMode, parseOpen, type Open, type ClientMsg, type HostMsg, type Mode, type Player, SnapBuffer, VERSION, toJson, unpackView } from './protocol'
 import type { Transport } from './transport'
 
 const JOIN_TIMEOUT = 15_000
@@ -18,6 +18,7 @@ export class Client implements Game {
   ping = 0
   mode: Mode = 'climb'
   score = [0, 0]
+  open: Open = { climb: 1, river: 1 }
   wait = 0
   private host: string | null = null
   /** While a takeover is under way, the only device allowed to become our host. */
@@ -62,7 +63,7 @@ export class Client implements Game {
     if (next.slot === this.mySlot) {
       const view = this.playing ? this.buffer.latest() : null
       this.stop()
-      this.ev.promote({ mySlot: this.mySlot, players: this.players, level: this.level, round: this.round, epoch: this.epoch, mode: this.mode, score: this.score, view })
+      this.ev.promote({ mySlot: this.mySlot, players: this.players, level: this.level, round: this.round, epoch: this.epoch, mode: this.mode, score: this.score, open: this.open, view })
       return
     }
     this.heir = next.peer
@@ -95,6 +96,7 @@ export class Client implements Game {
       this.players = m.players.map((p) => ({ ...p, name: String(p.name).slice(0, 12), kind: Number(p.kind) & 3, hat: Math.min(HAT_COUNT - 1, Math.max(0, Math.floor(Number(p.hat)) || 0)), peer: String(p.peer), team: Number(p.team) & 1 }))
       this.mode = parseMode(m.mode)
       this.score = [0, 1].map((i) => Number(m.score?.[i]) || 0)
+      this.open = parseOpen(m.open)
       this.level = m.level
       this.mySlot = m.you
       this.playing = m.playing
@@ -123,6 +125,8 @@ export class Client implements Game {
       case 'pause': this.paused = !!m.on; this.ev.pause(this.paused); break
       case 'end':
         this.playing = false
+        if (m.results.open) this.open = parseOpen(m.results.open)
+        if (m.results.unlocked !== undefined && !getLevel(Number(m.results.unlocked))) delete m.results.unlocked
         if (m.results.race) this.score = m.results.race.score
         this.ev.end(m.results)
         break

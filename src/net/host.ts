@@ -1,8 +1,8 @@
-import { RACE_BASE, RIVER_BASE, isRace, isRiver } from '../sim/levels'
+import { LEVELS, RACE_BASE, RIVER_BASE, getLevel, isDaily, isRace, isRiver } from '../sim/levels'
 import { makeSim } from '../sim/river'
 import { type BeanInput, type Sim, type View, idleInput } from '../sim/sim'
 import { CFG } from '../sim/config'
-import { type Handoff, type HostMsg, MAX_PLAYERS, type Mode, type Player, type Results, VERSION, WIN_AT, cleanName, lerpView, packView, parseClient, toJson } from './protocol'
+import { type Handoff, type HostMsg, MAX_PLAYERS, type Mode, type Open, type Player, type Results, VERSION, WIN_AT, cleanName, lerpView, packView, parseClient, toJson } from './protocol'
 import type { Transport } from './transport'
 import type { Game, GameEvents } from './game'
 
@@ -28,8 +28,11 @@ export class Host implements Game {
   wait = 0
   private seats: Seat[] = []
   private runs: Run[] = []
-  /** The climb to go back to after racing. */
-  private climb = 0
+  /** The climb and river to go back to when the host switches between modes. */
+  private spot = { climb: 0, river: RIVER_BASE }
+  open: Open = { climb: 1, river: 1 }
+  /** Opened by the last finish; the lobby moves on to it. */
+  private fresh: number | null = null
   private acc = 0
   private snapAcc = 0
   private n = 0
@@ -47,6 +50,7 @@ export class Host implements Game {
       this.epoch = from.epoch + 1
       this.mode = from.mode
       this.score = [...from.score]
+      this.open = { ...from.open }
       this.seats = from.players.map((p) => ({
         ...p, ...extra, host: p.slot === from.mySlot, ready: p.ready || p.slot === from.mySlot,
         peer: p.online && p.slot !== from.mySlot ? p.peer : null,
@@ -85,7 +89,7 @@ export class Host implements Game {
   private sync(): void {
     this.publish()
     for (const s of this.seats) {
-      if (s.peer) this.send({ k: 'lobby', players: this.players, level: this.level, you: s.slot, playing: this.playing, epoch: this.epoch, mode: this.mode, score: this.score }, s.peer)
+      if (s.peer) this.send({ k: 'lobby', players: this.players, level: this.level, you: s.slot, playing: this.playing, epoch: this.epoch, mode: this.mode, score: this.score, open: this.open }, s.peer)
     }
     this.ev.lobby()
   }
@@ -152,19 +156,37 @@ export class Host implements Game {
 
   setReady(): void {}
   setLook(kind: number, hat: number): void { this.me.kind = this.freeKind(kind, this.me); this.me.hat = hat; this.sync() }
-  setLevel(level: number): void { this.level = level; this.sync() }
+  setLevel(level: number): void {
+    if (this.playing || !getLevel(level) || this.locked(level)) return
+    this.fresh = null
+    this.level = level
+    this.sync()
+  }
+  /** Rooms open one level at a time. Playing alone, and the Daily Pot, are always open. */
+  locked(level: number): boolean {
+    if (this.solo || isDaily(level) || isRace(level)) return false
+    return isRiver(level) ? level - RIVER_BASE >= this.open.river : level >= this.open.climb
+  }
+  /** Finishing the newest level opens the one after it. */
+  private unlock(): number | undefined {
+    const kind = isRiver(this.level) ? 'river' : 'climb', next = this.level + 1
+    if (this.solo || this.mode === 'race' || !(isRiver(next) || LEVELS[next]) || !this.locked(next)) return
+    this.open = { ...this.open, [kind]: this.open[kind] + 1 }
+    this.fresh = next
+    return next
+  }
   setTeam(team: number): void { if (!this.playing) { this.me.team = team; this.sync() } }
   setMode(mode: Mode): void {
     if (mode === this.mode) return
-    if (this.mode === 'climb') this.climb = this.level
+    if (this.mode !== 'race') this.spot[this.mode] = this.level
+    this.fresh = null
     this.mode = mode
     this.score = [0, 0]
     if (mode === 'race') {
       // Deal everyone out evenly; players can still swap.
       this.seats.forEach((s, i) => { s.team = i % 2 })
     }
-    if (mode === 'river') this.level = isRiver(this.level) ? this.level : RIVER_BASE
-    else if (isRace(this.level) || isRiver(this.level)) this.level = this.climb
+    if (mode !== 'race') this.level = this.spot[mode]
     this.sync()
   }
   vote(): void { this.runs.forEach((q) => q.sim.voteRespawn(this.mySlot)) }
@@ -210,6 +232,7 @@ export class Host implements Game {
   }
 
   private begin(crews: { team: number; sim: Sim }[], wait: number): void {
+    this.fresh = null
     this.runs = crews.map(({ team, sim }) => ({ team, sim, prev: sim.view(), cur: sim.view() }))
     this.acc = this.snapAcc = 0
     this.wait = wait
@@ -245,6 +268,7 @@ export class Host implements Game {
   }
 
   toLobby(): void {
+    if (this.fresh !== null) { this.level = this.fresh; this.fresh = null }
     this.playing = false
     this.runs = []
     this.paused = false
@@ -305,6 +329,8 @@ export class Host implements Game {
       results.race = { winner: best.team, score: this.score, over: forfeit || this.score[best.team] >= WIN_AT, forfeit }
       if (forfeit) this.score = [0, 0]
     }
+    results.unlocked = this.unlock()
+    if (!this.solo) results.open = this.open
     this.broadcast({ k: 'end', results })
     this.ev.end(results)
   }

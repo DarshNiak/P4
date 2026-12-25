@@ -11,7 +11,7 @@ export const BEANS = [
 ]
 const CREAM = '#fff4dc'
 const INK = '#3b2a26'
-const THEMES = {
+export const THEMES = {
   sink: { back: '#3f6b70', shape: '#4b7b80', deep: '#345b60', solid: '#c98a4b', edge: '#8a5628' },
   drawer: { back: '#8a5a3c', shape: '#99684a', deep: '#774a30', solid: '#c9ced6', edge: '#7d8594' },
   stove: { back: '#5b3a52', shape: '#6b4760', deep: '#4a2d43', solid: '#4a4f5c', edge: '#262a35' },

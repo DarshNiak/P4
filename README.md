@@ -25,7 +25,7 @@ One-time setup: Settings, then Pages, then **Deploy from a branch**, choose `gh-
 
 The 3D look lives in `src/three/`: every model, texture and effect is made in code, so there are no art files. `src/render.ts` is a flat fallback for devices without WebGL 2.
 
-Flight feel is tuned in `src/sim/config.ts`. Climbs are JSON files in `src/levels/`. Rivers are short plans in `src/sim/course.ts`, tuned in `src/sim/river.ts`.
+Flight feel is tuned in `src/sim/config.ts`. Climbs are JSON files in `src/levels/`. Rivers are short plans in `src/sim/course.ts`, tuned in `src/sim/river.ts`. Their colours are in `src/looks.ts` and their scenery in `src/three/scenery.ts`.
 
 ## How online play works
 

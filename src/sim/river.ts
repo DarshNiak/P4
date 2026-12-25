@@ -6,7 +6,6 @@ import { type Bean, type BeanSpec, Sim, type View } from './sim'
 
 /** Tuning for the water: a slippery raft that keeps gliding, unlike the pot in a climb. */
 export const FLOW = {
-  damping: 0.8, current: 2.4,
   /** Push from one bean, by how many are aboard. */
   thrust: [0, 9, 6.6, 5.2, 4.4],
   drain: 24, refill: 40, refillDelay: 0.25,
@@ -52,7 +51,7 @@ export class RiverSim extends Sim {
   protected buildHull(): void {
     this.pot.createFixture({ shape: new Circle(new Vec2(0, 0), FLOAT_R), density: 1, friction: 0.15, restitution: 0.4 })
     this.pot.setMassData({ mass: 1, center: new Vec2(0, 0), I: FLOW.inertia })
-    this.pot.setLinearDamping(FLOW.damping)
+    this.pot.setLinearDamping(this.course.feel.damping)
     this.pot.setAngularDamping(FLOW.spinDamping)
     this.line(false)
   }
@@ -132,7 +131,7 @@ export class RiverSim extends Sim {
     if (edge?.kind === 'open' && out > 0.2) { this.over = true; return }
     // Squeezed through a bank by something heavy: nobody should be stranded out there.
     if (out > 0.6) { this.respawn(); return }
-    const push = FLOW.damping * FLOW.current
+    const push = c.feel.damping * c.feel.current
     pot.applyForceToCenter(new Vec2(Math.cos(f.h) * push, Math.sin(f.h) * push), true)
     if ([-1, 1].some((q) => edgeAt(c, f.s, q)?.kind === 'fork' && f.d * q - f.w > -FLOAT_R - FLOW.forkReach)) {
       this.pop = CFG.step

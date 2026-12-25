@@ -1,4 +1,5 @@
 import { EMOTES, type Person, drawBean, drawHat } from './render'
+import { RIVER_LOOKS } from './looks'
 import { FLOAT_R, GAP, drop, heading, locate } from './sim/course'
 import { type Level, moverPose } from './sim/levels'
 import { RIM, airborne } from './sim/river'
@@ -6,10 +7,10 @@ import type { View } from './sim/sim'
 
 /** River Run without WebGL: the same course seen from straight above, always flowing up the screen. */
 export function drawRiver(c: CanvasRenderingContext2D, level: Level, v: View, clock: number, mySlot: number, people: Map<number, Person>, emotes: { slot: number; e: number }[]): void {
-  const { width: W, height: H } = c.canvas, course = level.river!, S = W / 13
+  const { width: W, height: H } = c.canvas, course = level.river!, L = RIVER_LOOKS[course.scene], S = W / 13
   const f = locate(course, v.x, v.y), turn = Math.PI / 2 - heading(course, f.s)
   c.setTransform(1, 0, 0, 1, 0, 0)
-  c.fillStyle = '#a9dcee'
+  c.fillStyle = L.sky
   c.fillRect(0, 0, W, H)
   c.save()
   c.translate(W / 2, H * 0.64)
@@ -28,32 +29,34 @@ export function drawRiver(c: CanvasRenderingContext2D, level: Level, v: View, cl
     c.fillStyle = color
     c.fill()
   }
-  band(1.3, '#fff3e0')
-  band(0.9, '#e9ae62')
-  band(0, '#ff9d42')
-  c.strokeStyle = 'rgba(255,240,214,.5)'
+  band(1.3, L.cream)
+  band(0.9, L.crust)
+  band(0, L.soup)
+  c.strokeStyle = L.swirl
+  c.globalAlpha = 0.5
   c.lineWidth = 0.12
   for (let k = -3; k <= 3; k++) list.forEach((p, i) => {
     if ((i + from + k * 5 - Math.floor(clock * 6) + 6000) % 14) return
     const q = list[i + 3]
     if (q) { c.beginPath(); c.moveTo(...edge(p, k * p.w * 0.26)); c.lineTo(...edge(q, k * q.w * 0.26)); c.stroke() }
   })
+  c.globalAlpha = 1
   for (const e of course.edges) for (let s = e.from; s < e.to; s += e.kind === 'fork' ? 0.7 : GAP) {
     const i = Math.round(s / GAP)
     if (i < from || i >= to) continue
     const p = course.samples[i]
-    c.strokeStyle = e.kind === 'fork' ? '#8f9bb0' : '#ffc27d'
+    c.strokeStyle = e.kind === 'fork' ? '#8f9bb0' : L.soup
     c.lineWidth = e.kind === 'fork' ? 0.16 : 0.7
     c.beginPath(); c.moveTo(...edge(p, e.side * (p.w + (e.kind === 'fork' ? 0.5 : 0.1)))); c.lineTo(...edge(p, e.side * (p.w + (e.kind === 'fork' ? -1.35 : 1.3)))); c.stroke()
   }
   const disc = (x: number, y: number, r: number, fill: string) => { c.beginPath(); c.arc(x, y, r, 0, 7); c.fillStyle = fill; c.fill() }
   for (const w of course.whirls) {
-    disc(w.x, w.y, w.r, 'rgba(120,40,15,.55)')
-    c.strokeStyle = '#fff0d6'
+    disc(w.x, w.y, w.r, 'rgba(40,15,20,.45)')
+    c.strokeStyle = L.swirl
     c.lineWidth = 0.14
     for (let k = 1; k < 4; k++) { const a = clock * 3 * w.spin + k * 2; c.beginPath(); c.arc(w.x, w.y, (w.r * k) / 4, a, a + 3.6); c.stroke() }
   }
-  course.bumpers.forEach((b, i) => { disc(b.x, b.y, b.r + 0.12, '#fff4dc'); disc(b.x, b.y, b.r, ['#ff5f7e', '#8bd450', '#a77bf0'][i % 3]); disc(b.x, b.y, 0.3, '#fff6e4') })
+  course.bumpers.forEach((b, i) => { disc(b.x, b.y, b.r + 0.12, '#fff4dc'); disc(b.x, b.y, b.r, L.jelly[i % 3]); disc(b.x, b.y, 0.3, '#fff6e4') })
   for (const m of level.movers) {
     const p = moverPose(m, v.t)
     c.save()

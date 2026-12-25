@@ -11,7 +11,8 @@ import { SEATS, type View } from '../sim/sim'
 import { Bean, makeHat } from './beans'
 import { Bubbles, Motes, Pool, Rings } from './fx'
 import { LOOKS, seeded, studio } from './materials'
-import { RiverWorld, SKY, doughnut } from './river'
+import { RIVER_LOOKS } from '../looks'
+import { RiverWorld, doughnut } from './river'
 import { Pot, World } from './world'
 
 const FOV = 34
@@ -73,6 +74,7 @@ export class Renderer3D implements GameRenderer {
   private wake = new Rings(18)
   private wakeAt = 0
   private runs: number[] = []
+  private splash = ['#ff9d42', '#fff0d6']
   private pointer = arrow()
   /** Bubbles live on the game's flat plane, so on a river that plane is laid down. */
   private bubbleBox = new THREE.Group()
@@ -196,9 +198,13 @@ export class Renderer3D implements GameRenderer {
       this.world = level.river ? new RiverWorld(level) : new World(level)
       this.scene.add(this.world.root)
       this.launch(level)
-      const L = level.river ? { sky: SKY, light: '#fff2d8', wall: '#f3b98a' } : LOOKS[level.theme]
+      const R = level.river ? RIVER_LOOKS[level.river.scene] : null, L = R ? { sky: R.sky, light: R.light, wall: R.ground } : LOOKS[level.theme]
+      this.splash = R ? [R.soup, R.swirl] : ['#ff9d42', '#fff0d6']
+      this.sun.intensity = 2.6 * (R?.sun ?? 1)
+      this.sky.intensity = 0.75 * (R?.shade ?? 1)
+      this.scene.environmentIntensity = 0.62 * (R?.shade ?? 1)
       this.scene.background = new THREE.Color(L.sky)
-      this.scene.fog = new THREE.Fog(L.sky, level.river ? 48 : 34, level.river ? 125 : level.theme === 'roof' ? 95 : 70)
+      this.scene.fog = new THREE.Fog(L.sky, R ? R.fog[0] : 34, R ? R.fog[1] : level.theme === 'roof' ? 95 : 70)
       this.sun.color.set(L.light)
       this.sky.color.set(L.light)
       this.sky.groundColor.set(L.wall)
@@ -261,7 +267,7 @@ export class Renderer3D implements GameRenderer {
     if (this.afloat) {
       for (let i = 0; i < 6 + power * 12; i++) {
         const a = Math.random() * 6.283
-        this.crumbs.add({ x: v.x + Math.cos(a) * 1.7, y: 0.2, z: -v.y + Math.sin(a) * 1.7, vx: Math.cos(a) * 3, vy: 3 + Math.random() * 3, vz: Math.sin(a) * 3, r: 0.06 + Math.random() * 0.07, life: 0.9 }, i & 1 ? '#ffb56b' : '#ff9a3d')
+        this.crumbs.add({ x: v.x + Math.cos(a) * 1.7, y: 0.2, z: -v.y + Math.sin(a) * 1.7, vx: Math.cos(a) * 3, vy: 3 + Math.random() * 3, vz: Math.sin(a) * 3, r: 0.06 + Math.random() * 0.07, life: 0.9 }, this.splash[i % 3 ? 0 : 1])
       }
       return
     }
@@ -507,7 +513,7 @@ export class Renderer3D implements GameRenderer {
     this.world!.update(v.t, dt, this.clock, v.checkpoint, v.peppers, calm)
     if (live && sink === 0 && !v.pop && Math.hypot(this.vx, this.vy) > 1.5 && this.clock - this.wakeAt > 0.13) {
       this.wakeAt = this.clock
-      this.wake.add(v.x - fx * 1.2, 0.06, -(v.y - fy * 1.2), 2.5, '#fff0d8', true, 1.5)
+      this.wake.add(v.x - fx * 1.2, 0.06, -(v.y - fy * 1.2), 2.5, this.splash[1], true, 1.5)
     }
     this.bubbles.update(dt, calm ? 0 : this.clock, live ? { x: v.x, y: v.y, r: 1.9 } : null, (b) => {
       this.combo = this.clock - this.comboAt < 1.6 ? this.combo + 1 : 0

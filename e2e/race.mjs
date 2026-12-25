@@ -119,7 +119,7 @@ try {
   await g.getByRole('button', { name: 'Ready!' }).waitFor()
   ok(true, 'guests follow the host back to the lobby')
   await host.getByRole('button', { name: 'Climb', exact: true }).click()
-  await host.getByRole('button', { name: /^Level:/ }).waitFor()
+  await host.locator('.map').waitFor()
   ok(errors.length === 0, `no page errors or failed requests ${errors.join('; ')}`)
 } catch (e) { console.error(e.message, errors); process.exitCode = 1 } finally {
   await browser.close(); relay.close(); await server.close(); process.exit()
